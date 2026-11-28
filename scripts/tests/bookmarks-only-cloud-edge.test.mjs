@@ -68,6 +68,48 @@ test('compatible clients read only bookmarks from existing full database snapsho
   assert.equal(JSON.parse(data.storage['hyperion-progress-deletions']).vault, undefined)
 })
 
+test('upgraded clients read compact mastery and old bookmark-only clients ignore it', async () => {
+  const mastered = JSON.stringify([
+    { track_id: 'DECK_OIC_NW', question_id: 'D-F1-C1-014', mastered: true, changed_at_ms: 100 },
+    { track_id: 'GMDSS_GOC', question_id: 'G-C1-P1-006', mastered: false, changed_at_ms: 101 }
+  ])
+  const row = { data: { version: 1, savedAt: 20, storage: {
+    'hyperion-bookmarks': null, 'hyperion-mastered': mastered,
+    'hyperion-history': 'NOT A CLOUD RECORD'
+  } }, updated_at: '2026-11-29T00:00:00Z' }
+  const { send } = setup({ row })
+  const next = await send({ action: 'read', cloud_policy: 'bookmarks-mastery-v1' })
+  assert.equal(next.status, 200)
+  assert.deepEqual(JSON.parse((await next.json()).data.storage['hyperion-mastered']), JSON.parse(mastered).slice(0, 1), 'unlicensed tracks are not shared')
+  const previous = await send({ action: 'read', cloud_policy: 'bookmarks-only-v1' })
+  assert.equal(previous.status, 200)
+  assert.equal((await previous.json()).data.storage['hyperion-mastered'], undefined)
+})
+
+test('paid upgraded client writes canonical marks but never local or free fallback IDs', async () => {
+  const { send, records } = setup({ paid: true })
+  const response = await send({ action: 'write', cloud_policy: 'bookmarks-mastery-v1', expected_updated_at: null,
+    data: { version: 1, savedAt: 22, storage: { 'hyperion-mastered': JSON.stringify([
+      { track_id: 'DECK_OIC_NW', question_id: 'D-F1-C1-014', mastered: true, changed_at_ms: 100 },
+      { track_id: 'DECK_OIC_NW', question_id: 'local:free:Q1:123', mastered: true, changed_at_ms: 101 }
+    ]) } }
+  })
+  assert.equal(response.status, 200)
+  assert.equal(records.length, 1)
+  assert.deepEqual(JSON.parse(records[0].data.storage['hyperion-mastered']).map(row => row.question_id), ['D-F1-C1-014'])
+})
+
+test('malformed and oversized mastery payloads cannot reach cloud SQL writes', async () => {
+  for (const raw of ['{"wrong":true}', JSON.stringify([{ track_id: 'DECK_OIC_NW', question_id: 'D-F1-C1-014', mastered: 'yes', changed_at_ms: 1 }]), 'x'.repeat(300_000)]) {
+    const { send, records } = setup({ paid: true })
+    const response = await send({ action: 'write', cloud_policy: 'bookmarks-mastery-v1', expected_updated_at: null,
+      data: { version: 1, storage: { 'hyperion-mastered': raw } }
+    })
+    assert.equal(response.status, 400)
+    assert.equal(records.length, 0)
+  }
+})
+
 test('compatible paid clients cannot store a full study snapshot', async () => {
   const { send, records } = setup({ paid: true })
   const response = await send({

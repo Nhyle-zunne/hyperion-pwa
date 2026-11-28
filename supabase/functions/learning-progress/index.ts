@@ -7,6 +7,7 @@ type JsonRecord = Record<string, unknown>
 const TRACKS = ['DECK_OIC_NW', 'GMDSS_GOC', 'ENGINE_OIC_EW', 'DECK_MGT', 'ENGINE_MGT'] as const
 const QUESTION_STORAGE_KEYS = ['hyperion-bookmarks', 'hyperion-vault'] as const
 const BOOKMARK_CLOUD_POLICY = 'bookmarks-only-v1'
+const MASTERY_CLOUD_POLICY = 'bookmarks-mastery-v1'
 const INCREMENTAL_STORAGE_KEYS = [
   'hyperion-history', 'hyperion-study-time', 'hyperion-vault', 'hyperion-bookmarks',
   'hyperion-saved-practice', 'hyperion-mock-exam-plan-v1',
@@ -173,7 +174,41 @@ function isRecord(value: unknown): value is JsonRecord {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
-function projectCloudBookmarks(input: unknown): JsonRecord {
+const MASTERY_ID_PATTERNS: Record<TrackId, RegExp> = {
+  DECK_OIC_NW: /^D-F[1-3]-C\d+(?:-P\d+)?-\d{3,}$/,
+  GMDSS_GOC: /^G-C[12]-P\d+-\d{3,}$/,
+  ENGINE_OIC_EW: /^EW-C\d+-\d{3,}$/,
+  DECK_MGT: /^DM-C\d+-\d{3,}$/,
+  ENGINE_MGT: /^EM-C\d+-\d{3,}$/
+}
+
+function canonicalMasteryMarks(raw: unknown): string | null {
+  if (raw == null) return null
+  if (typeof raw !== 'string' || raw.length > 262_144) throw new Error('Invalid mastery payload.')
+  const parsed = JSON.parse(raw) as unknown
+  if (!Array.isArray(parsed) || parsed.length > 3000) throw new Error('Invalid mastery marks.')
+  const marks = new Map<string, { track_id: TrackId; question_id: string; mastered: boolean; changed_at_ms: number }>()
+  for (const item of parsed) {
+    if (!isRecord(item) || !isTrackId(item.track_id) || typeof item.question_id !== 'string' ||
+        typeof item.mastered !== 'boolean' || !Number.isSafeInteger(item.changed_at_ms) ||
+        Number(item.changed_at_ms) < 1 || Number(item.changed_at_ms) > 999_999_999_999_999 ||
+        item.question_id.length > 160) throw new Error('Invalid mastery mark.')
+    // Free samples and older device-only IDs never belong in paid cloud storage.
+    if (item.question_id.startsWith('local:')) continue
+    if (!MASTERY_ID_PATTERNS[item.track_id].test(item.question_id)) throw new Error('Invalid mastery question ID.')
+    const key = `${item.track_id}:${item.question_id}`
+    const current = marks.get(key)
+    if (!current || item.changed_at_ms > current.changed_at_ms ||
+        (item.changed_at_ms === current.changed_at_ms && !item.mastered)) {
+      marks.set(key, { track_id: item.track_id, question_id: item.question_id,
+        mastered: item.mastered, changed_at_ms: item.changed_at_ms })
+    }
+  }
+  return JSON.stringify([...marks.values()].sort((a, b) =>
+    a.track_id.localeCompare(b.track_id) || a.question_id.localeCompare(b.question_id)))
+}
+
+function projectCloudBookmarks(input: unknown, includeMastery = false): JsonRecord {
   if (!isRecord(input) || input.version !== 1 || !isRecord(input.storage)) {
     throw new Error('Invalid learning progress snapshot.')
   }
@@ -192,16 +227,18 @@ function projectCloudBookmarks(input: unknown): JsonRecord {
       throw new Error('Invalid bookmark deletion marker.')
     }
   }
+  const cloudStorage: JsonRecord = {
+    'hyperion-bookmarks': storage['hyperion-bookmarks'] ?? null,
+    'hyperion-progress-deletions': JSON.stringify({ version: 1, bookmarks })
+  }
+  if (includeMastery) cloudStorage['hyperion-mastered'] = canonicalMasteryMarks(storage['hyperion-mastered'])
   return {
     version: 1,
     savedAt: typeof input.savedAt === 'number' ? input.savedAt : 0,
     activeSessionChangedAt: 0,
     changedSections: [],
     activeSession: null,
-    storage: {
-      'hyperion-bookmarks': storage['hyperion-bookmarks'] ?? null,
-      'hyperion-progress-deletions': JSON.stringify({ version: 1, bookmarks })
-    }
+    storage: cloudStorage
   }
 }
 
@@ -295,6 +332,10 @@ async function sanitizeSnapshot(
 
   const snapshot = JSON.parse(JSON.stringify(input)) as JsonRecord
   const storage = snapshot.storage as JsonRecord
+  if (typeof storage['hyperion-mastered'] === 'string') {
+    const marks = JSON.parse(storage['hyperion-mastered']) as { track_id: TrackId }[]
+    storage['hyperion-mastered'] = JSON.stringify(marks.filter(mark => allowedTracks.has(mark.track_id)))
+  }
   const collections = new Map<string, { persisted: JsonRecord; state: JsonRecord; items: unknown[]; keep: Set<number> }>()
   const bookmarkItems: ProgressQuestionCandidate[] = []
   const vaultItems: ProgressQuestionCandidate[] = []
@@ -487,7 +528,7 @@ Deno.serve(async req => {
   // Old clients apply absent snapshot sections as local deletions. Refuse their
   // progress calls before reading any compact cloud record or accepting writes.
   if (['read', 'write', 'read-sections', 'write-sections', 'recover-saved'].includes(String(body.action))) {
-    if (body.cloud_policy !== BOOKMARK_CLOUD_POLICY) {
+    if (body.cloud_policy !== BOOKMARK_CLOUD_POLICY && body.cloud_policy !== MASTERY_CLOUD_POLICY) {
       return json(req, { error: 'Update Hyperion to synchronize bookmarks. Local study progress is retained.', upgrade_required: true }, 426)
     }
     if (body.action !== 'read' && body.action !== 'write') {
@@ -720,7 +761,8 @@ Deno.serve(async req => {
     }
 
     try {
-      const sanitized = projectCloudBookmarks(await sanitizeSnapshot(client, projectCloudBookmarks(snapshotData), allowedTracks))
+      const upgraded = body.cloud_policy === MASTERY_CLOUD_POLICY
+      const sanitized = projectCloudBookmarks(await sanitizeSnapshot(client, projectCloudBookmarks(snapshotData, upgraded), allowedTracks), upgraded)
       // Compare only after fresh entitlement/question authorization. A DB revision
       // alone cannot detect license expiry or changes to the free question pool.
       // Include the account and row revision so confirmations cannot cross accounts
@@ -752,7 +794,8 @@ Deno.serve(async req => {
     }
 
     let bookmarkSnapshot: JsonRecord
-    try { bookmarkSnapshot = projectCloudBookmarks(body.data) }
+    const upgraded = body.cloud_policy === MASTERY_CLOUD_POLICY
+    try { bookmarkSnapshot = projectCloudBookmarks(body.data, upgraded) }
     catch { return json(req, { error: 'Invalid bookmark snapshot or deletion markers.' }, 400) }
     try {
       // Compare the snapshot inside Postgres and return only a small status string.
@@ -793,7 +836,7 @@ Deno.serve(async req => {
         return json(req, { error: 'Cloud progress requires a licensed or historically licensed track.' }, 403)
       }
 
-      const sanitized = projectCloudBookmarks(await sanitizeSnapshot(client, bookmarkSnapshot, allowedTracks))
+      const sanitized = projectCloudBookmarks(await sanitizeSnapshot(client, bookmarkSnapshot, allowedTracks), upgraded)
       if (expectedUpdatedAt === null) {
         // First writer inserts; a competing first writer receives a conflict.
         const { data, error } = await admin.from('user_learning_progress')

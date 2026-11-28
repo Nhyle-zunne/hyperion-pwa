@@ -1,7 +1,8 @@
-export const BOOKMARKS_CLOUD_POLICY = 'bookmarks-only-v1'
+export const BOOKMARKS_CLOUD_POLICY = 'bookmarks-mastery-v1'
 
 const BOOKMARKS_KEY = 'hyperion-bookmarks'
 const DELETIONS_KEY = 'hyperion-progress-deletions'
+const MASTERY_KEY = 'hyperion-mastered'
 
 function bookmarkDeletionLedger(raw) {
   if (typeof raw !== 'string') return null
@@ -26,7 +27,8 @@ export function projectBookmarkSnapshot(snapshot) {
     activeSession: null,
     storage: {
       [BOOKMARKS_KEY]: storage[BOOKMARKS_KEY] ?? null,
-      [DELETIONS_KEY]: bookmarkDeletionLedger(storage[DELETIONS_KEY])
+      [DELETIONS_KEY]: bookmarkDeletionLedger(storage[DELETIONS_KEY]),
+      [MASTERY_KEY]: storage[MASTERY_KEY] ?? null
     }
   }
 }

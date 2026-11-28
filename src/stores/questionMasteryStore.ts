@@ -2,6 +2,7 @@ import { openDB, type DBSchema } from 'idb'
 import { create } from 'zustand'
 import { localProgressIdentity, subscribeLocalProgressReady } from '../lib/localProgressIdentity'
 import { fingerprintQuestion } from '../lib/questionFingerprint.mjs'
+import { isCloudMasteryMark, mergeCloudMasteryMarks, serializeCloudMastery, type CloudMasteryMark } from '../lib/masteryCloudPolicy.mjs'
 import type { Question, TrackId } from '../types/question'
 
 type Owner = string | null
@@ -50,7 +51,8 @@ async function legacyId(question: Question, free: boolean) {
 }
 
 export async function masteryQuestionId(question: Question, free: boolean): Promise<string | undefined> {
-  return question.canonicalQuestionId || legacyId(question, free)
+  // The free bank is device-only, even if a fixture shares a canonical ID.
+  return free ? legacyId(question, true) : question.canonicalQuestionId || legacyId(question, false)
 }
 
 export function masteryQuestionLabel(questionId: string): string {
@@ -102,8 +104,43 @@ function isAtLeastAsRecent(incoming: MasteryChange, current: MasteryChange): boo
     (incoming.changed_at_ms === current.changed_at_ms && (!incoming.mastered || current.mastered))
 }
 
+/** Reads one owner's cloud-eligible marks directly from IndexedDB, not from a possibly stale UI store. */
+export async function exportCloudQuestionMastery(owner: string): Promise<string> {
+  const records = await (await openMasteryDB()).getAllFromIndex('marks', 'owner', owner)
+  return serializeCloudMastery(records.filter(isCloudMasteryMark))
+}
+
+/** Merge remote changes (including unmarks) by timestamp. Missing cloud data never deletes local marks. */
+export async function mergeCloudQuestionMastery(owner: string, raw: string | null | undefined): Promise<string> {
+  if (raw == null) return exportCloudQuestionMastery(owner)
+  const decoded: unknown = JSON.parse(raw)
+  if (!Array.isArray(decoded) || decoded.length > 3000 || raw.length > 262144 ||
+      decoded.some(mark => !isCloudMasteryMark(mark))) throw new Error('Invalid cloud mastery records')
+  const remote = decoded as CloudMasteryMark[]
+  const db = await openMasteryDB()
+  const tx = db.transaction('marks', 'readwrite')
+  const local = await tx.store.index('owner').getAll(owner)
+  const combined = mergeCloudMasteryMarks(local, remote)
+  const previous = new Map(local.map(mark => [key(mark.track_id, mark.question_id), mark]))
+  let changed = false
+  for (const mark of combined) {
+    const old = previous.get(key(mark.track_id, mark.question_id))
+    if (!old || old.mastered !== mark.mastered || old.changed_at_ms !== mark.changed_at_ms) {
+      await tx.store.put({ ...mark, owner })
+      changed = true
+    }
+  }
+  await tx.done
+  if (changed && activeOwner?.owner === owner) {
+    publishMarks(activeOwner, await readMarks(activeOwner))
+    notifyLocalEdit?.()
+  }
+  return serializeCloudMastery(combined)
+}
+
 /** Promote an old offline mark only when its original row and full prompt fingerprint match. */
 async function promoteLegacyMarks(questions: Question[], free: boolean, active: ActiveOwner, records: Marks) {
+  if (free) return // Free Reviewer marks stay local, never promoted to cloud-eligible canonical IDs.
   const prefixes = new Set(Object.values(records).filter(mark => mark.question_id.startsWith(LOCAL_PREFIX))
     .map(mark => key(mark.track_id, mark.question_id.slice(0, -64))))
   if (!prefixes.size) return
@@ -146,7 +183,7 @@ export async function findMasteredQuestionIds(questions: Question[], free: boole
   const legacyPrefixes = new Set(Object.values(records).filter(mark => mark.mastered && mark.question_id.startsWith(LOCAL_PREFIX))
     .map(mark => key(mark.track_id, mark.question_id.slice(0, -64))))
   const matches = await Promise.all(questions.map(async question => {
-    if (question.canonicalQuestionId) return records[key(question.track, question.canonicalQuestionId)]?.mastered === true
+    if (question.canonicalQuestionId && !free) return records[key(question.track, question.canonicalQuestionId)]?.mastered === true
     if (!legacyPrefixes.has(key(question.track, legacyPrefix(question, free)))) return false
     const id = await legacyId(question, free)
     return !!id && records[key(question.track, id)]?.mastered === true
@@ -170,7 +207,10 @@ export function observeLocalQuestionMastery(): () => void {
     if (activeOwner) refreshLocal(activeOwner)
   }
 
-  notifyLocalEdit = () => channel?.postMessage(activeOwner?.owner)
+  notifyLocalEdit = () => {
+    channel?.postMessage(activeOwner?.owner)
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('hyperion:mastery-local-change', { detail: { owner: activeOwner?.owner } }))
+  }
   if (channel) {
     channel.onmessage = ({ data }) => {
       if (activeOwner && data === activeOwner.owner) refreshLocal(activeOwner)

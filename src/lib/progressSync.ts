@@ -18,6 +18,7 @@ import { invokeCompressedProgressWrite } from './progressUploadTransport'
 import { recoverSavedCollections, readEncryptedPersistedValue, removeEncryptedPersistedValue, writeEncryptedPersistedValue } from './encryptedPersistStorage'
 import { filterProgressCollection, mergeProgressDeletionLedgers } from './progressDeletionLedger'
 import { BOOKMARKS_CLOUD_POLICY, overlayCloudBookmarks, projectBookmarkSnapshot } from './bookmarksCloudPolicy.mjs'
+import { exportCloudQuestionMastery, mergeCloudQuestionMastery } from '../stores/questionMasteryStore'
 
 const OWNER_KEY = 'hyperion-progress-owner'
 const LOCAL_DIRTY_KEY = 'hyperion-progress-unclaimed-dirty'
@@ -64,7 +65,7 @@ export interface LearningProgressSnapshot {
   savedAt: number
   activeSessionChangedAt: number
   changedSections: ProgressSection[]
-  storage: Record<ProgressStorageKey, string | null>
+  storage: Record<ProgressStorageKey, string | null> & { 'hyperion-mastered'?: string | null }
   activeSession: ActiveSessionSnapshot | null
 }
 
@@ -219,6 +220,11 @@ async function rememberCloudSavedSessions(userId: string, snapshot: LearningProg
 
 function progressSignature(snapshot: LearningProgressSnapshot): string {
   return JSON.stringify(projectBookmarkSnapshot(snapshot).storage)
+}
+
+async function withCloudMastery(userId: string, snapshot: LearningProgressSnapshot): Promise<LearningProgressSnapshot> {
+  const mastered = await exportCloudQuestionMastery(userId)
+  return { ...snapshot, storage: { ...snapshot.storage, 'hyperion-mastered': mastered } } as LearningProgressSnapshot
 }
 
 let lastUploadedUserId: string | null = null
@@ -806,10 +812,9 @@ async function uploadSnapshot(): Promise<void> {
   const isCurrent = () => activeUserId === userId && currentGeneration === generation && canSyncCloudProgress(userId) && (authIdentity === undefined || authIdentity === userId)
   const key = dirtyKey(userId)
   const dirtyAtStart = (() => { try { return localStorage.getItem(key) } catch { return null } })()
-  const snapshot = captureSnapshot()
-  const snapshotSignature = progressSignature(snapshot)
-
   try {
+    const snapshot = await withCloudMastery(userId, captureSnapshot())
+    const snapshotSignature = progressSignature(snapshot)
     const signatureHash = await hashProgressSignature(snapshotSignature)
     if (!isCurrent()) return
     const sharedSignature = (() => {
@@ -824,7 +829,7 @@ async function uploadSnapshot(): Promise<void> {
     ) {
       lastUploadedUserId = userId
       lastUploadedSignature = snapshotSignature
-      const stillUnchanged = progressSignature(captureSnapshot()) === snapshotSignature
+      const stillUnchanged = progressSignature(await withCloudMastery(userId, captureSnapshot())) === snapshotSignature
       if (stillUnchanged && !uploadQueued) {
         try {
           if (localStorage.getItem(key) === dirtyAtStart) {
@@ -862,9 +867,12 @@ async function uploadSnapshot(): Promise<void> {
     let saved = false
 
     for (let attempt = 0; attempt < 3; attempt++) {
+      if (latestSnapshot) await mergeCloudQuestionMastery(userId, latestSnapshot.storage?.['hyperion-mastered'])
+      if (!isCurrent()) return
+      const latestLocal = await withCloudMastery(userId, captureSnapshot())
       const snapshotToUpload = projectBookmarkSnapshot(latestSnapshot
-        ? mergeCloudBookmarks(snapshot, latestSnapshot)
-        : snapshot)
+        ? mergeCloudBookmarks(latestLocal, latestSnapshot)
+        : latestLocal)
       if (!isCurrent()) return
       const { data: writeResult, error: writeError } = await invokeCompressedProgressWrite({
         action: 'write',
@@ -1188,6 +1196,10 @@ async function initializeUserInternal(userId: string, force: boolean, epoch: num
     if (remoteSnapshot) await rememberCloudSavedSessions(userId, remoteSnapshot)
     if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
     await applySnapshot(snapshotToApply, userId, generation, () => canSyncCloudProgress(userId))
+    if (remoteSnapshot) await mergeCloudQuestionMastery(userId, remoteSnapshot.storage?.['hyperion-mastered'])
+    if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
+    const localCloudSnapshot = await withCloudMastery(userId, snapshotToApply)
+    if (remoteSnapshot) shouldUpload = shouldUpload || progressSignature(localCloudSnapshot) !== progressSignature(remoteSnapshot)
   } catch (error) {
     if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
     // Keep this device usable, but never silently mark failed encrypted restoration
@@ -1214,7 +1226,7 @@ async function initializeUserInternal(userId: string, force: boolean, epoch: num
   if (!shouldUpload) {
     cloudSnapshot = remoteSnapshot
     lastUploadedUserId = userId
-    lastUploadedSignature = progressSignature(captureSnapshot())
+    lastUploadedSignature = progressSignature(await withCloudMastery(userId, captureSnapshot()))
     try {
       localStorage.setItem(
         persistedSignatureKey(userId),
@@ -1338,6 +1350,10 @@ export function startLearningProgressSync(): () => void {
   const handleSavedPracticeChange = () => noteLocalChange('practice')
   window.addEventListener('hyperion:progress-local-change', handleMockPlanChange)
   window.addEventListener('hyperion:practice-progress-saved', handleSavedPracticeChange)
+  const handleMasteryChange = (event: Event) => {
+    if ((event as CustomEvent<{ owner?: string }>).detail?.owner === activeUserId) noteLocalChange('other')
+  }
+  window.addEventListener('hyperion:mastery-local-change', handleMasteryChange)
   const flushPendingArchiveSync = () => {
     if (archiveTimer) { clearTimeout(archiveTimer); archiveTimer = null }
     const userId = activeUserId
@@ -1453,6 +1469,7 @@ export function startLearningProgressSync(): () => void {
     lastUploadAt = 0
     window.removeEventListener('online', onOnline)
     window.removeEventListener('hyperion:progress-local-change', handleMockPlanChange)
+    window.removeEventListener('hyperion:mastery-local-change', handleMasteryChange)
     window.removeEventListener('hyperion:practice-progress-saved', handleSavedPracticeChange)
     window.removeEventListener('hyperion:session-archive-saved', handleArchiveSaved)
     document.removeEventListener('visibilitychange', onArchiveVisibilityChange)
