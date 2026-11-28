@@ -111,7 +111,14 @@ try {
   await page.getByRole('heading', { name: 'Results', exact: true }).waitFor()
   const sessionId = await page.evaluate(() => window.recoveryFixture.finished()[0].id)
   await page.evaluate(id => window.recoveryFixture.delayedAutosave(id), sessionId)
-  await page.waitForFunction(id => JSON.parse(localStorage.getItem(`fixture-archive:${window.recoveryFixture.users.a}:${id}`) || 'null')?.finished === true, sessionId)
+  await page.waitForFunction(async id => (await window.recoveryFixture.localArchive(id))?.finished === true, sessionId)
+  assert.equal(await page.evaluate(() => window.recoveryFixture.calls.filter(c => c.action === 'write-session' || c.action === 'write-sessions').length), 0, 'Completing a session does not create a new cloud archive')
+  // Seed an archive from an older PWA build to exercise retained historical
+  // cloud reads after clearing the new, local-only encrypted snapshot.
+  await page.evaluate(async id => {
+    const snapshot = await window.recoveryFixture.localArchive(id)
+    localStorage.setItem(`fixture-archive:${window.recoveryFixture.users.a}:${id}`, JSON.stringify(snapshot))
+  }, sessionId)
   await page.getByRole('banner', { name: 'Question navigation' }).getByRole('button', { name: 'Back to Bookmarks', exact: true }).click()
   await page.getByRole('heading', { name: 'Bookmarked Questions', exact: true }).waitFor()
   await page.getByRole('link', { name: 'History fixture', exact: true }).click()
