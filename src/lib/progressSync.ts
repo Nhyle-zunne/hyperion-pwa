@@ -17,7 +17,7 @@ import { supabase, supabaseUrl, supabaseAnonKey } from './supabase'
 import { invokeCompressedProgressWrite } from './progressUploadTransport'
 import { recoverSavedCollections, readEncryptedPersistedValue, removeEncryptedPersistedValue, writeEncryptedPersistedValue } from './encryptedPersistStorage'
 import { filterProgressCollection, mergeProgressDeletionLedgers } from './progressDeletionLedger'
-import { BOOKMARKS_CLOUD_POLICY, overlayCloudBookmarks, projectBookmarkSnapshot } from './bookmarksCloudPolicy.mjs'
+import { BOOKMARKS_CLOUD_POLICY, overlayCloudBookmarks, projectBookmarkSnapshot, projectBookmarkUploadWithMastery } from './bookmarksCloudPolicy.mjs'
 import { isMasteryCloudCapacityError } from './masteryCloudPolicy.mjs'
 import { exportCloudQuestionMastery, mergeCloudQuestionMastery, reconcileLegacyPaidMastery, useQuestionMasteryStore } from '../stores/questionMasteryStore'
 
@@ -921,7 +921,7 @@ async function uploadSnapshot(): Promise<void> {
       if (latestSnapshot) await mergeCloudMasteryWithoutBlockingBookmarks(userId, latestSnapshot.storage?.['hyperion-mastered'])
       if (!isCurrent()) return
       const latestLocal = await withCloudMastery(userId, captureSnapshot())
-      const snapshotToUpload = projectBookmarkSnapshot(latestSnapshot
+      const snapshotToUpload = projectBookmarkUploadWithMastery(latestLocal, latestSnapshot
         ? mergeCloudBookmarks(latestLocal, latestSnapshot)
         : latestLocal)
       if (!isCurrent()) return

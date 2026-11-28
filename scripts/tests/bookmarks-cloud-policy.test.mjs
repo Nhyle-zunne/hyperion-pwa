@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-const { BOOKMARKS_CLOUD_POLICY, projectBookmarkSnapshot, overlayCloudBookmarks } =
+const { BOOKMARKS_CLOUD_POLICY, projectBookmarkSnapshot, projectBookmarkUploadWithMastery, overlayCloudBookmarks } =
   await import('../../src/lib/bookmarksCloudPolicy.mjs')
 
 const bookmarks = JSON.stringify({ state: { items: [{ id: 'Q1', savedAt: 10 }] }, version: 0 })
@@ -51,4 +51,14 @@ test('new cloud policy includes mastery sidecar but never other study collection
   assert.deepEqual(Object.keys(projected.storage).sort(), ['hyperion-bookmarks', 'hyperion-mastered', 'hyperion-progress-deletions'])
   assert.equal(projected.storage['hyperion-mastered'], marks)
   assert.equal(projected.storage['hyperion-history'], undefined)
+})
+
+test('an existing bookmark snapshot cannot drop updated local mastery during upload merge', () => {
+  const localMarks = JSON.stringify([{ track_id: 'DECK_OIC_NW', question_id: 'D-F1-C1-014', mastered: false, changed_at_ms: 222 }])
+  const original = { ...local, storage: { ...local.storage, 'hyperion-mastered': localMarks } }
+  const legacyMergedBookmarks = { ...local, storage: { ...local.storage, 'hyperion-bookmarks': 'merged-bookmarks' } }
+  const upload = projectBookmarkUploadWithMastery(original, legacyMergedBookmarks)
+  assert.equal(upload.storage['hyperion-bookmarks'], 'merged-bookmarks')
+  assert.equal(upload.storage['hyperion-mastered'], localMarks)
+  assert.equal(projectBookmarkUploadWithMastery({ ...original, storage: { ...original.storage, 'hyperion-mastered': null } }, legacyMergedBookmarks).storage['hyperion-mastered'], null)
 })

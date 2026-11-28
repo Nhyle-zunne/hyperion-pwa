@@ -33,6 +33,14 @@ export function projectBookmarkSnapshot(snapshot) {
   }
 }
 
+// The legacy bookmark-merging routine only understands its historical storage
+// keys; restore the local mastery sidecar after it has merged bookmark rows.
+export function projectBookmarkUploadWithMastery(local, mergedBookmarks) {
+  const upload = projectBookmarkSnapshot(mergedBookmarks)
+  upload.storage[MASTERY_KEY] = local?.storage?.[MASTERY_KEY] ?? null
+  return upload
+}
+
 // Cloud data overlays only the two bookmark fields; the caller's existing
 // merge logic combines the bookmark rows and deletion markers afterward.
 export function overlayCloudBookmarks(local, remote) {
