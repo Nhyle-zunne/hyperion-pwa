@@ -99,6 +99,7 @@ jobs:
         run: |
           bun run test:saved-data:sql
           bun run test:progress-revisions
+          bun run test:progress-conditional-read
           bun run test:offline-licenses
           bun test scripts/tests/license-refresh.test.ts
           bun test scripts/tests/license-clock-skew.test.ts

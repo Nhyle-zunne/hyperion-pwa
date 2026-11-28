@@ -99,7 +99,7 @@ Do **not** mark the transition complete until all are verified:
 
 - PWA routine **draft** session archives now use a **30-second window beginning at the first changed encrypted IndexedDB save**, rather than the previous 12-second window. This only coalesces network uploads: IndexedDB writes for every real change still complete immediately.
 - A completed exam remains an **immediate cloud checkpoint**. Hiding or navigating away from the app makes an additional best-effort flush, but browsers may abort it; the durable IndexedDB archive and login/reconnect retry are the recovery safety net.
-- The deduplicating SQL RPC still rejects unchanged and stale archive writes. Server licensing and user ownership are checked on every cloud request; nothing is cached to circumvent entitlement expiration.
+- The deduplicating SQL RPC skips unchanged archive writes and protects completed audits. Unfinished drafts still use last-writer-wins updates; server licensing and user ownership are checked on every cloud request.
 - This is **not** a promise of a particular percentage reduction. The savings depend on whether an active user generates multiple draft edits within each coalescing window. Rare or isolated saves are unaffected.
 - In Edge Function logs, group request counts by **deployment version** as well as endpoint and hour. On November 12, approximately 16,796 of 17,490 recent progress requests came from historical Edge version 129; extrapolating that 24-hour total would greatly overstate the projected rate for version 132. New backend/client features cannot be assessed using old versions' traffic.
 - Review the project's **actual billable Edge invocations** (not raw request log counts), cached and uncached bandwidth, and Auth users in **Billing → Usage**; compare at least **48–72 hours of representative traffic** following the PWA release against the same times of day before release. Use a conservative buffer: if a 30-day projection is anywhere near the Free allowance, do not downgrade.
@@ -115,6 +115,29 @@ Do **not** mark the transition complete until all are verified:
 5. Revoke/expire a license and verify that paid question access is denied while prior saved user history is preserved.
 
 Do **not** claim a production Free transition is complete until these acceptance cases and the independent backup are confirmed.
+
+## November 29 PWA conditional progress downloads
+
+The PWA now reuses an **in-memory, account-bound copy of the last fully verified
+cloud progress read** when the existing `learning-progress:read` endpoint returns
+an exact `known_snapshot_hash` match. The Edge Function still checks current
+licenses and sanitizes the saved data before acknowledging a hash. A missing,
+changed or mismatched cache triggers a full read; account switches and app
+teardown clear the cache. Local offline recovery and upload/version handling are
+unchanged. No database migration or client-visible snapshot format changes.
+
+This can reduce **response egress on repeated same-session hydrations**, not
+the size of PostgreSQL JSONB records or the number of Edge invocations. An
+initial page load and changed cloud progress still require a full download.
+The 30-second archive upload interval is retained: extending it without
+cross-device stale-draft protection would increase a known overwrite window.
+
+Read-only November 29 baseline: database 736,540,339 bytes (702 MiB), including
+approximately 422 MiB progress revisions, 197 MiB session archives and 47 MiB
+current progress. It is **above** the Free database quota. No old history was
+deleted, no vacuum/rewrite was run, and no production egress savings are yet
+measured. Continue the separate V2 recovery/Android gates before changing the
+write protocol or attempting historical compaction.
 
 
 ## Nano compute and I/O eligibility — 2026-11-12
