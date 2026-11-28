@@ -18,6 +18,7 @@ export function markLocalProgressReady(owner: string | null): void {
   emit()
 }
 export const localProgressReady = () => ready
+export const localProgressIdentity = () => identity
 export function subscribeLocalProgressReady(listener: () => void): () => void {
   listeners.add(listener)
   return () => { listeners.delete(listener) }

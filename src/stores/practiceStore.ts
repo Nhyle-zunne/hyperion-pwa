@@ -8,6 +8,8 @@ import { useLicenseStore } from './licenseStore';
 import { useHistoryStore, type SessionMode } from './historyStore';
 import { useVaultStore } from './vaultStore';
 import { useStudyTimeStore } from './studyTimeStore';
+import { findMasteredQuestionIds, useQuestionMasteryStore } from './questionMasteryStore';
+import { captureLocalProgressAccess } from '../lib/localProgressIdentity';
 import { deleteSessionSnapshot, getSessionSnapshot, saveSessionSnapshot, type SessionSnapshot } from '../lib/sessionArchive';
 
 interface PracticeState {
@@ -44,6 +46,7 @@ interface PracticeState {
     shuffleChoices?: boolean;
     startItem?: number;
     part?: number;
+    skipMastered?: boolean;
   }) => Promise<void>;
   selectAnswer: (index: number) => void;
   selectMockAnswer: (questionId: string, index: number) => void;
@@ -337,13 +340,16 @@ export const usePracticeStore = create<PracticeState>((set, get) => ({
     return true;
   },
 
-  startSession: async ({ mode, track, competenceId, limit, timeLimitSec, free, randomizeOrder, shuffleChoices, startItem, part }) => {
+  startSession: async ({ mode, track, competenceId, limit, timeLimitSec, free, randomizeOrder, shuffleChoices, startItem, part, skipMastered }) => {
     set({ source: null, finishing: false, completionError: null });
     const defaultLimit = mode === 'MOCK' ? 30 : mode === 'DRILL' ? 12 : 15;
     const finalLimit = Math.max(1, Math.floor(limit ?? defaultLimit));
     const time = Math.max(0, Math.floor(timeLimitSec ?? (mode === 'MOCK' ? finalLimit * 60 : 0)));
     const sessionId = makeSessionId();
     const startedAt = Date.now();
+    const filterByMastery = mode === 'PRACTICE' && skipMastered === true;
+    const masteryOwner = useQuestionMasteryStore.getState().owner;
+    const ownsMastery = masteryOwner === undefined ? undefined : captureLocalProgressAccess(masteryOwner);
 
     set({
       loading: true, error: null, finished: false, questions: [], answers: {}, currentIndex: 0,
@@ -412,13 +418,27 @@ export const usePracticeStore = create<PracticeState>((set, get) => ({
         delivered = selected.map(shuffleQuestionChoices);
       } else {
         // Practice modes retain their configured item range and optional shuffling.
-        const range = qs;
+        let range = qs;
+        if (filterByMastery) {
+          if (!ownsMastery?.() || !useQuestionMasteryStore.getState().ready) {
+            if (get().sessionId === sessionId) set({
+              loading: false, sessionId: null, questions: [],
+              error: 'Mastered questions could not be loaded. Try again or use the full range.'
+            });
+            return;
+          }
+          const mastered = await findMasteredQuestionIds(qs, isFreeSession);
+          if (!ownsMastery() || get().sessionId !== sessionId) return;
+          range = qs.filter(question => !mastered.has(question.id));
+        }
         selected = randomizeOrder === false ? range : shuffle(range);
         delivered = shuffleChoices ? selected.map(shuffleQuestionChoices) : selected;
       }
 
       if (delivered.length === 0) {
-        set({ loading: false, error: 'The selected item range contains no questions. Please adjust the range.', sessionId: null, questions: [] });
+        set({ loading: false, error: filterByMastery
+          ? 'Every question in this range is mastered. Turn off Skip mastered questions to review the full range.'
+          : 'The selected item range contains no questions. Please adjust the range.', sessionId: null, questions: [] });
         return;
       }
 

@@ -8,6 +8,7 @@ import { chromium } from 'playwright'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const vite = fileURLToPath(new URL('../../node_modules/vite/bin/vite.js', import.meta.url))
 const out = await mkdtemp(join(tmpdir(), 'hyperion-recovery-test-'))
+const mastery = process.env.HYPERION_BROWSER_FIXTURE === 'mastery'
 const keywords = process.env.HYPERION_BROWSER_FIXTURE === 'keywords'
 const keywordRunner = process.env.HYPERION_BROWSER_FIXTURE === 'keyword-runner'
 const media = process.env.HYPERION_BROWSER_FIXTURE === 'media'
@@ -44,7 +45,7 @@ try {
     await new Promise(resolve => setTimeout(resolve, 100))
   }
   if (!ready) throw new Error('Recovery fixture preview did not start')
-  await run([`scripts/tests/${keywordRunner ? 'keyword-runner-browser' : licensed ? 'licensed-progress-browser' : entry}-test.mjs`])
+  await run([`scripts/tests/${mastery ? 'mastery-browser' : keywordRunner ? 'keyword-runner-browser' : licensed ? 'licensed-progress-browser' : entry}-test.mjs`])
 } finally {
   preview?.kill('SIGTERM')
   await rm(out, { recursive: true, force: true })

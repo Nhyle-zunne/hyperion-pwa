@@ -62,6 +62,7 @@ jobs:
           node scripts/tests/admin-license-payload-test.mjs
           node --test scripts/tests/account-track-category-test.mjs
           node scripts/tests/admin-lifetime-sql-test.mjs
+          node scripts/tests/question-mastery-identity-test.mjs
           node scripts/tests/paymongo-verification-test.mjs
           node scripts/tests/production-auth-build-test.mjs
           node --test scripts/tests/account-license-overview.test.mjs
@@ -143,6 +144,10 @@ jobs:
       - name: GitHub publisher browser regression
         env:
           HYPERION_BROWSER_FIXTURE: publisher
+        run: bun run test:saved-data:browser
+      - name: Mastered questions browser regression
+        env:
+          HYPERION_BROWSER_FIXTURE: mastery
         run: bun run test:saved-data:browser
       - name: Account profile layout browser regression
         env:

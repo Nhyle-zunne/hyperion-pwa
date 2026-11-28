@@ -1,0 +1,188 @@
+import { openDB, type DBSchema } from 'idb'
+import { create } from 'zustand'
+import { localProgressIdentity, subscribeLocalProgressReady } from '../lib/localProgressIdentity'
+import { fingerprintQuestion } from '../lib/questionFingerprint.mjs'
+import type { Question, TrackId } from '../types/question'
+
+type Owner = string | null
+type MasteryChange = {
+  track_id: TrackId
+  question_id: string
+  mastered: boolean
+  changed_at_ms: number
+}
+type MasteryRecord = MasteryChange & { owner: string }
+type Marks = Record<string, MasteryRecord>
+type MasteryState = { owner: Owner | undefined; ready: boolean; storageError: boolean; records: Marks }
+
+interface MasteryDB extends DBSchema {
+  marks: {
+    key: [string, TrackId, string]
+    value: MasteryRecord
+    indexes: { owner: string }
+  }
+}
+
+const LOCAL_PREFIX = 'local:'
+const key = (track: TrackId, id: string) => track + ':' + id
+let database: ReturnType<typeof openDB<MasteryDB>> | undefined
+function openMasteryDB() {
+  database ??= openDB<MasteryDB>('hyperion-question-mastery', 1, {
+    upgrade(db) {
+      db.createObjectStore('marks', { keyPath: ['owner', 'track_id', 'question_id'] })
+        .createIndex('owner', 'owner')
+    }
+  }).catch(error => {
+    database = undefined
+    throw error
+  })
+  return database
+}
+
+export const useQuestionMasteryStore = create<MasteryState>(() => ({
+  owner: undefined, ready: false, storageError: false, records: {}
+}))
+
+const legacyPrefix = (question: Question, free: boolean) => LOCAL_PREFIX + (free ? 'free:' : 'paid:') + question.id + ':'
+async function legacyId(question: Question, free: boolean) {
+  const fingerprint = await fingerprintQuestion(question)
+  return fingerprint ? legacyPrefix(question, free) + fingerprint : undefined
+}
+
+export async function masteryQuestionId(question: Question, free: boolean): Promise<string | undefined> {
+  return question.canonicalQuestionId || legacyId(question, free)
+}
+
+export function masteryQuestionLabel(questionId: string): string {
+  const originalId = questionId.replace(/^local:(?:free|paid):/, '').replace(/:[a-f0-9]{64}$/, '')
+  const match = originalId.match(/^(?:D-F\d+|G|EW|DM|EM)-(C\d+)(?:-P(\d+))?-(\d+)$/)
+  return match ? [`Competency ${match[1]}`, match[2] && `Part ${Number(match[2])}`, `Question ${Number(match[3])}`].filter(Boolean).join(' · ') : originalId
+}
+
+type ActiveOwner = { owner: Owner }
+let activeOwner: ActiveOwner | undefined
+let notifyLocalEdit: (() => void) | undefined
+
+async function readMarks(active: ActiveOwner): Promise<MasteryRecord[]> {
+  return (await openMasteryDB()).getAllFromIndex('marks', 'owner', active.owner ?? '')
+}
+
+function publishMarks(active: ActiveOwner, marks: MasteryRecord[]) {
+  if (active !== activeOwner) return
+  useQuestionMasteryStore.setState({
+    ready: true, storageError: false,
+    records: Object.fromEntries(marks.map(mark => [key(mark.track_id, mark.question_id), mark]))
+  })
+}
+
+export async function setQuestionMastered(owner: Owner, track: TrackId, id: string, mastered: boolean) {
+  const active = activeOwner
+  if (!active || active.owner !== owner || !useQuestionMasteryStore.getState().ready) return
+  const db = await openMasteryDB()
+  if (active !== activeOwner) return
+  const tx = db.transaction('marks', 'readwrite')
+  const previous = await tx.store.get([owner ?? '', track, id])
+  if (active !== activeOwner || previous?.mastered === mastered) {
+    await tx.done
+    return
+  }
+  const mark: MasteryRecord = {
+    owner: owner ?? '', track_id: track, question_id: id, mastered,
+    changed_at_ms: Math.max(Date.now(), (previous?.changed_at_ms ?? 0) + 1)
+  }
+  await tx.store.put(mark)
+  await tx.done
+  if (active !== activeOwner) return
+  useQuestionMasteryStore.setState(({ records }) => ({ records: { ...records, [key(track, id)]: mark } }))
+  notifyLocalEdit?.()
+}
+
+function isAtLeastAsRecent(incoming: MasteryChange, current: MasteryChange): boolean {
+  return incoming.changed_at_ms > current.changed_at_ms ||
+    (incoming.changed_at_ms === current.changed_at_ms && (!incoming.mastered || current.mastered))
+}
+
+/** Promote an old offline mark only when its original row and full prompt fingerprint match. */
+async function promoteLegacyMarks(questions: Question[], free: boolean, active: ActiveOwner, records: Marks) {
+  const prefixes = new Set(Object.values(records).filter(mark => mark.question_id.startsWith(LOCAL_PREFIX))
+    .map(mark => key(mark.track_id, mark.question_id.slice(0, -64))))
+  if (!prefixes.size) return
+  const candidates = await Promise.all(questions.flatMap(question => {
+    if (!question.canonicalQuestionId || !prefixes.has(key(question.track, legacyPrefix(question, free)))) return []
+    return [legacyId(question, free).then(id => ({ question, id }))]
+  }))
+  if (!candidates.length || active !== activeOwner) return
+  const db = await openMasteryDB()
+  if (active !== activeOwner) return
+  const tx = db.transaction('marks', 'readwrite')
+  const owner = active.owner ?? ''
+  let moved = false
+  for (const { question, id } of candidates) {
+    const canonicalId = question.canonicalQuestionId
+    if (!id || !canonicalId || active !== activeOwner) continue
+    const old = await tx.store.get([owner, question.track, id])
+    if (!old) continue
+    const current = await tx.store.get([owner, question.track, canonicalId])
+    if (!current || !isAtLeastAsRecent(current, old)) {
+      await tx.store.put({ ...old, question_id: canonicalId })
+    }
+    await tx.store.delete([owner, question.track, id])
+    moved = true
+  }
+  await tx.done
+  if (moved && active === activeOwner) {
+    publishMarks(active, await readMarks(active))
+    notifyLocalEdit?.()
+  }
+}
+
+export async function findMasteredQuestionIds(questions: Question[], free: boolean): Promise<Set<string>> {
+  const active = activeOwner
+  let { ready, records } = useQuestionMasteryStore.getState()
+  if (!active || !ready) return new Set()
+  await promoteLegacyMarks(questions, free, active, records)
+  if (active !== activeOwner) return new Set()
+  records = useQuestionMasteryStore.getState().records
+  const legacyPrefixes = new Set(Object.values(records).filter(mark => mark.mastered && mark.question_id.startsWith(LOCAL_PREFIX))
+    .map(mark => key(mark.track_id, mark.question_id.slice(0, -64))))
+  const matches = await Promise.all(questions.map(async question => {
+    if (question.canonicalQuestionId) return records[key(question.track, question.canonicalQuestionId)]?.mastered === true
+    if (!legacyPrefixes.has(key(question.track, legacyPrefix(question, free)))) return false
+    const id = await legacyId(question, free)
+    return !!id && records[key(question.track, id)]?.mastered === true
+  }))
+  return active === activeOwner ? new Set(questions.filter((_, index) => matches[index]).map(question => question.id)) : new Set()
+}
+
+export function observeLocalQuestionMastery(): () => void {
+  const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('hyperion-question-mastery')
+  const refreshLocal = (active: ActiveOwner) => {
+    void readMarks(active).then(marks => publishMarks(active, marks)).catch(() => {
+      if (active === activeOwner) useQuestionMasteryStore.setState({ storageError: true })
+    })
+  }
+
+  const identityChanged = () => {
+    const owner = localProgressIdentity()
+    if (owner === activeOwner?.owner) return
+    activeOwner = owner === undefined ? undefined : { owner }
+    useQuestionMasteryStore.setState({ owner, ready: false, storageError: false, records: {} })
+    if (activeOwner) refreshLocal(activeOwner)
+  }
+
+  notifyLocalEdit = () => channel?.postMessage(activeOwner?.owner)
+  if (channel) {
+    channel.onmessage = ({ data }) => {
+      if (activeOwner && data === activeOwner.owner) refreshLocal(activeOwner)
+    }
+  }
+  const unsubscribeIdentity = subscribeLocalProgressReady(identityChanged)
+  identityChanged()
+
+  return () => {
+    activeOwner = undefined
+    notifyLocalEdit = undefined
+    unsubscribeIdentity()
+    channel?.close()
+  }
+}

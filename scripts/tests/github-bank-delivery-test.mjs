@@ -109,6 +109,18 @@ page = await response.json()
 assert.equal(page.access, 'free-sample')
 assert.deepEqual(page.questions, toSearchQuestions('deck/oic_nw_c1.csv.enc', sampleFreeCsv('deck/oic_nw_c1.csv.enc', text)).slice(0, 20))
 assert.equal(supabaseRequests, beforeFreeAuth, 'Guest free pages must not invoke Supabase')
+const withMasteryIds = await request({ ...selection, freeOnly: true, includeCanonicalIds: true }, worker, '')
+assert.equal(withMasteryIds.status, 200)
+const masteryPage = (await withMasteryIds.json()).questions
+assert.deepEqual(masteryPage.map(({ canonicalQuestionId, ...question }) => question), page.questions)
+const originalById = new Map(toSearchQuestions(encryptedPath, text).map(question => [question.id, question]))
+assert.ok(masteryPage.some(question => question.id !== question.canonicalQuestionId))
+for (const question of masteryPage) {
+  const original = originalById.get(question.canonicalQuestionId)
+  assert.equal(original?.questionText, question.questionText)
+  assert.deepEqual(original?.options, question.options)
+}
+assert.equal(supabaseRequests, beforeFreeAuth, 'Mastery IDs do not change public delivery authorization')
 licensed = true; backendAvailable = false
 // Public free questions remain available during an Auth/licensing outage.
 const freeDuringOutage = await request({ ...selection, freeOnly: true }, worker, '')

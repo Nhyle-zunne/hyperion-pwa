@@ -2600,3 +2600,45 @@ input[type="checkbox"]:disabled { cursor: not-allowed; opacity: .6; }
   input[type="checkbox"]:disabled { color: GrayText; border-color: GrayText; }
   input[type="checkbox"]:focus-visible { outline-color: Highlight; }
 }
+
+.question-study-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 56px;
+  min-height: 48px;
+  padding: 3px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.58rem;
+  font-weight: 800;
+  line-height: 1.15;
+  cursor: pointer;
+}
+
+.question-study-action[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.question-study-action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.question-mastery-error {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 301;
+  width: min(250px, 85vw);
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--danger);
+}

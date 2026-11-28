@@ -24,7 +24,10 @@ import { activeToPublishedC10Position, requiresC10ActivePositionMapping, selectA
 
 /** Bulk question bytes come from the GitHub-backed Worker; account data stays in Supabase. */
 async function invokeQuestionBank(options: { body: Record<string, unknown> }) {
-  return invokeBankTransport(options, supabase, supabaseAnonKey,
+  const request = options.body.action === 'questions'
+    ? { body: { ...options.body, includeCanonicalIds: true } }
+    : options
+  return invokeBankTransport(request, supabase, supabaseAnonKey,
     import.meta.env.PROD && import.meta.env.VITE_QUESTION_BANK_DELIVERY === 'github')
 }
 
@@ -1146,7 +1149,7 @@ function describeChangedCompetences(paths: string[]): string[] {
 }
 
 async function hashQuestionListForVersion(questions: Question[]): Promise<string> {
-  const bytes = new TextEncoder().encode(JSON.stringify(questions))
+  const bytes = new TextEncoder().encode(JSON.stringify(questions.map(({ canonicalQuestionId: _masteryId, ...question }) => question)))
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
   return Array.from(digest, value => value.toString(16).padStart(2, '0')).join('')
 }

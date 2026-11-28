@@ -6,10 +6,11 @@ import { useLicenseStore } from '../stores/licenseStore'
 import { usePracticeStore } from '../stores/practiceStore'
 import { HISTORY_RETENTION_MS, useHistoryStore } from '../stores/historyStore'
 import { useUIStore } from '../stores/uiStore'
-import { getQuestionCountsByTrack, listAvailableCompetences } from '../lib/questionBank'
+import { getQuestionCountsByTrack, getQuestionsByCompetence, listAvailableCompetences } from '../lib/questionBank'
 import { savedQuestionsReturnPath, type SavedQuestionSelection } from '../lib/savedQuestionSets'
 import { useBookmarksStore } from '../stores/bookmarksStore'
 import { useVaultStore } from '../stores/vaultStore'
+import { findMasteredQuestionIds, useQuestionMasteryStore } from '../stores/questionMasteryStore'
 import type { Question, TrackId } from '../types/question'
 
 const TRACK_MAP: Record<string, TrackId> = {
@@ -84,6 +85,13 @@ export default function PracticeConfigScreen({ savedSelection }: { savedSelectio
   const [randomizeOrder, setRandomizeOrder] = useState(false)
   const [shuffleChoices, setShuffleChoices] = useState(true)
   const [prioritizeUnseen, setPrioritizeUnseen] = useState(false)
+  const [skipMastered, setSkipMastered] = useState(false)
+  const [previewAttempt, setPreviewAttempt] = useState(0)
+  const [masteryPreview, setMasteryPreview] = useState<{ key: string; questions: Question[] | null }>()
+  const [masteryCount, setMasteryCount] = useState<{ key: string; count: number | null }>()
+  const { owner: masteryOwner, ready: masteryReady, storageError: masteryStorageError, records: masteryMarks } = useQuestionMasteryStore()
+  const canSkipMastered = !savedSelection && !isDrill
+  const filterByMastery = canSkipMastered && skipMastered
   const [intensiveMode, setIntensiveMode] = useState(false)
   const [starting, setStarting] = useState(false)
   const [startError, setStartError] = useState('')
@@ -204,6 +212,36 @@ export default function PracticeConfigScreen({ savedSelection }: { savedSelectio
   const actualStart = Math.max(1, Math.min(startItem, maxRange))
   const actualEnd = Math.max(actualStart, Math.min(endItem, maxRange))
   const itemCount = actualEnd - actualStart + 1
+  const hasTrackMastery = Object.values(masteryMarks).some(mark => mark.track_id === trackId && mark.mastered)
+  const previewKey = JSON.stringify([masteryOwner, trackId, competenceId, selectedPart, freeMode, actualStart, itemCount, previewAttempt])
+  const shouldPreview = filterByMastery && masteryReady && hasTrackMastery && availableQuestionCount > 0 && (freeMode || isUnlocked)
+  useEffect(() => {
+    if (!shouldPreview || !competenceId) return
+    let cancelled = false
+    void getQuestionsByCompetence(trackId, competenceId, selectedPart, freeMode, actualStart, itemCount)
+      .then(questions => { if (!cancelled) setMasteryPreview({ key: previewKey, questions }) })
+      .catch(() => { if (!cancelled) setMasteryPreview({ key: previewKey, questions: null }) })
+    return () => { cancelled = true }
+  }, [shouldPreview, trackId, competenceId, selectedPart, freeMode, actualStart, itemCount, previewKey])
+
+  const currentPreview = masteryPreview?.key === previewKey ? masteryPreview : undefined
+  useEffect(() => {
+    if (!shouldPreview || !currentPreview?.questions) return
+    let cancelled = false
+    const questions = currentPreview.questions
+    void findMasteredQuestionIds(questions, freeMode)
+      .then(ids => { if (!cancelled) setMasteryCount({ key: previewKey, count: questions.length - ids.size }) })
+      .catch(() => { if (!cancelled) setMasteryCount({ key: previewKey, count: null }) })
+    return () => { cancelled = true }
+  }, [shouldPreview, currentPreview, previewKey, freeMode, masteryMarks])
+
+  const currentCount = masteryCount?.key === previewKey ? masteryCount.count : undefined
+  const remaining = !filterByMastery ? itemCount : !masteryReady ? undefined : !availableQuestionCount ? 0
+    : !hasTrackMastery ? itemCount : currentCount ?? undefined
+  const previewFailed = masteryStorageError || currentPreview?.questions === null || currentCount === null
+  const startDisabled = starting || availableQuestionCount === 0 || (!savedSelection && !freeMode && !isUnlocked) ||
+    (filterByMastery && (!remaining || previewFailed))
+
   const rangePresets = useMemo(() => [
     { label: '1–25', count: 25 }, { label: '1–50', count: 50 },
     { label: '1–100', count: 100 }, { label: `All (1–${maxRange})`, count: maxRange }
@@ -252,7 +290,7 @@ export default function PracticeConfigScreen({ savedSelection }: { savedSelectio
       await startSession({
         mode: sessionMode, track: trackId, competenceId, limit: itemCount,
         startItem: actualStart, part: selectedPart, randomizeOrder: randomizeOrder || prioritizeUnseen,
-        shuffleChoices, free: freeMode
+        shuffleChoices, free: freeMode, skipMastered: filterByMastery
       })
       const session = usePracticeStore.getState()
       if (session.error || session.loading || session.questions.length === 0) {
@@ -437,6 +475,15 @@ export default function PracticeConfigScreen({ savedSelection }: { savedSelectio
       {toggleRow('Randomize Question Order', 'Off follows the original question database order (#1, #2, #3…).', randomizeOrder, setRandomizeOrder, 'SEQUENTIAL')}
       {toggleRow('Shuffle Choices (A/B/C/D)', 'Permutes option letters to prevent letter memorization while preserving correct answer keys.', shuffleChoices, setShuffleChoices, 'ORDERED')}
       {toggleRow('Prioritize Unseen Items', 'Serve unseen questions first to improve question bank coverage.', prioritizeUnseen, setPrioritizeUnseen, 'DEFAULT')}
+      {canSkipMastered && toggleRow('Skip mastered questions', 'Exclude questions you marked as mastered from this new session.', skipMastered, setSkipMastered, 'INCLUDE ALL')}
+      {filterByMastery && <div style={{ ...muted, fontSize: '.82rem', marginTop: '.4rem' }}>
+        <span role="status">{previewFailed ? 'Could not check mastered questions.' : remaining === undefined
+          ? 'Checking remaining questions…' : `${remaining.toLocaleString()} ${remaining === 1 ? 'question' : 'questions'} remaining in this range`}</span>
+        {(previewFailed || remaining === 0) && <div style={{ display: 'flex', gap: '.5rem', marginTop: '.5rem', flexWrap: 'wrap' }}>
+          {previewFailed && <button type="button" className="btn btn-outline" onClick={() => setPreviewAttempt(value => value + 1)}>Retry</button>}
+          <button type="button" className="btn btn-outline" onClick={() => setSkipMastered(false)}>Use full range</button>
+        </div>}
+      </div>}
     </section>
 
     <section style={panel}>
@@ -472,8 +519,8 @@ export default function PracticeConfigScreen({ savedSelection }: { savedSelectio
     </section>
 
     {startError && <div role="alert" className="card" style={{ marginTop: '.75rem', borderColor: 'var(--warning, #c2410c)' }}>{startError}</div>}
-    <button type="button" disabled={starting || availableQuestionCount === 0 || (!savedSelection && !freeMode && !isUnlocked)} onClick={start} style={{ width: '100%', minHeight: 58, background: 'var(--accent)', color: 'var(--btn-primary-text)', border: 0, fontSize: '1.05rem', fontWeight: 900, padding: '.8rem', opacity: starting || availableQuestionCount === 0 ? .65 : 1 }}>
-      ▶　{starting ? 'Preparing Questions…' : `Start Reviewing (${itemCount.toLocaleString()} Items: #${actualStart}–#${actualEnd})`}
+    <button type="button" disabled={startDisabled} onClick={start} style={{ width: '100%', minHeight: 58, background: 'var(--accent)', color: 'var(--btn-primary-text)', border: 0, fontSize: '1.05rem', fontWeight: 900, padding: '.8rem', opacity: starting || availableQuestionCount === 0 ? .65 : 1 }}>
+      ▶　{starting ? 'Preparing Questions…' : filterByMastery && remaining !== undefined ? `Start Reviewing (${remaining.toLocaleString()} Items)` : `Start Reviewing (${itemCount.toLocaleString()} Items: #${actualStart}–#${actualEnd})`}
     </button>
   </div>
 }

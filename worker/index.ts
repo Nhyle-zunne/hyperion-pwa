@@ -5,7 +5,7 @@ import { validQuestionImageRef } from '../src/lib/questionMedia.ts'
 import { createAdminQuestionSearch, validAdminSearchInput } from './adminQuestionSearch.ts'
 import { PublisherError, publisherState, validateGithubBatch, publishGithubBatch, type PublishInput } from './githubBankPublisher.ts'
 import { createGithubBankSource, GITHUB_BANK_REVISION, GITHUB_BANK_REPOSITORY, GITHUB_BANK_ROOT, githubAssetPath, githubBankRequest, sha256, readBounded } from '../supabase/functions/_shared/githubBankSource.ts'
-import { SOURCE_ASSETS, sourceInfo, toSearchQuestions, sampleFreeCsv, validQuestionCount, QUESTION_COUNT_ALGORITHM_VERSION } from '../supabase/functions/_shared/bankCodec.ts'
+import { SOURCE_ASSETS, sourceInfo, toSearchQuestions, sampleFreeCsv, questionsForDelivery, validQuestionCount, QUESTION_COUNT_ALGORITHM_VERSION } from '../supabase/functions/_shared/bankCodec.ts'
 
 type Env = { ASSETS: { fetch: typeof fetch }; GITHUB_BANK_READ_TOKEN?: string; GITHUB_BANK_WRITE_TOKEN?: string }
 type Config = { supabaseUrl: string; supabaseAnonKey: string }
@@ -286,7 +286,7 @@ export function createBankWorker(fetcher: typeof fetch = fetch, cache?: Cache) {
     if (url.pathname !== '/api/question-bank/questions') return env.ASSETS.fetch(request)
     if (request.method !== 'POST') return reply({ error: 'Method not allowed.' }, 405)
     if (Number(request.headers.get('Content-Length')) > 8192) return reply({ error: 'Request is too large.' }, 413)
-    let body: { track?: string; competenceId?: string; part?: number | null; offset?: number; limit?: number; randomSample?: boolean; freeOnly?: boolean; bankRevision?: string }
+    let body: { track?: string; competenceId?: string; part?: number | null; offset?: number; limit?: number; randomSample?: boolean; freeOnly?: boolean; includeCanonicalIds?: boolean; bankRevision?: string }
     try {
       const raw = await request.text()
       if (raw.length > 8192) return reply({ error: 'Request is too large.' }, 413)
@@ -325,7 +325,7 @@ export function createBankWorker(fetcher: typeof fetch = fetch, cache?: Cache) {
       const questions: Record<string, unknown>[] = []
       for (const path of paths) {
         const text = await source.read(path, release)
-        questions.push(...toSearchQuestions(path, freeOnly ? sampleFreeCsv(path, text) : text))
+        questions.push(...questionsForDelivery(path, text, freeOnly, body.includeCanonicalIds === true))
       }
       if (random) for (let index = questions.length - 1; index > 0; index--) { const next = Math.floor(Math.random() * (index + 1)); [questions[index], questions[next]] = [questions[next], questions[index]] }
       return reply({ questions: questions.slice(offset, offset + limit), totalCount: questions.length, offset, limit, access, source: 'github', bankRevision: release.revision })
