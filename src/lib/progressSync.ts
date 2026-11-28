@@ -4,7 +4,7 @@ import { canSyncCloudProgress } from './cloudProgressAccess'
 import type { SavedQuestionContext } from './savedQuestionSets'
 import { syncSessionArchives, claimLocalSessionSnapshots } from './sessionArchive'
 import { flushArchiveImmediately, SESSION_ARCHIVE_CLOUD_BATCH_MS } from './sessionArchiveBatch'
-import { progressReadBody, resolveProgressRead, type ProgressReadCache } from './progressConditionalRead.mjs'
+import { fetchProgressWithCache, type ProgressReadCache } from './progressConditionalRead.mjs'
 import { ProgressRequestPolicy } from './progressRequestPolicy'
 import type { Question, TrackId, UserAnswer } from '../types/question'
 import type { SessionMode } from '../stores/historyStore'
@@ -1152,22 +1152,14 @@ async function initializeUserInternal(userId: string, force: boolean, epoch: num
     if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
     if (!canSyncCloudProgress(userId) || epoch !== authEpoch) return
     const cachedRead = previousVerifiedRead?.userId === userId ? previousVerifiedRead : null
-    let { data, error } = await supabase.functions.invoke('learning-progress', {
-      headers: { Authorization: `Bearer ${sessionData.session.access_token}` }, body: progressReadBody(cachedRead, userId)
-    })
-    if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
-    if (error) throw error
-    const conditional = resolveProgressRead(data, cachedRead, userId)
-    if (conditional.retryFull) {
-      const full = await supabase.functions.invoke('learning-progress', {
-        headers: { Authorization: `Bearer ${sessionData.session.access_token}` }, body: { action: 'read' }
+    let data = await fetchProgressWithCache(body => {
+      if (generation !== currentGeneration || epoch !== authEpoch || !canSyncCloudProgress(userId) ||
+          (authIdentity !== undefined && authIdentity !== userId)) throw new Error('Account changed during progress read.')
+      return supabase!.functions.invoke('learning-progress', {
+        headers: { Authorization: `Bearer ${sessionData.session.access_token}` }, body
       })
-      if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
-      if (full.error || full.data?.not_modified === true) throw full.error || new Error('Full progress read was not returned.')
-      data = full.data
-    } else {
-      data = conditional.data
-    }
+    }, cachedRead, userId)
+    if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
     if (!data?.data && await recoverCloudCollections(userId, sessionData.session.access_token, true)) {
       if (generation !== currentGeneration || epoch !== authEpoch || !canSyncCloudProgress(userId)) return
       const reread = await supabase.functions.invoke('learning-progress', { headers: { Authorization: `Bearer ${sessionData.session.access_token}` }, body: { action: 'read' } })

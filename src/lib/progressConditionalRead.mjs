@@ -13,3 +13,14 @@ export function resolveProgressRead(response, cache, userId) {
   }
   return { retryFull: false, data: { ...response, data: structuredClone(cache.snapshot) } }
 }
+
+export async function fetchProgressWithCache(invoke, cache, userId) {
+  const first = await invoke(progressReadBody(cache, userId))
+  if (first.error) throw first.error
+  const resolved = resolveProgressRead(first.data, cache, userId)
+  if (!resolved.retryFull) return resolved.data
+  const full = await invoke({ action: 'read' })
+  if (full.error) throw full.error
+  if (full.data?.not_modified === true) throw new Error('Full progress read was not returned.')
+  return full.data
+}
