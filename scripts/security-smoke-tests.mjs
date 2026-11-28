@@ -626,7 +626,245 @@ const sampleClaims = {
   v: 1,
   userId: 'offline-license-test-user',
   issuedAt: cryptoTestNow,
-  tracks: { …6563 tokens truncated…BankScreen'))"), 'Heavy learning and admin screens load as separate route chunks');
+  tracks: { DECK_OIC_NW: cryptoTestNow + 7 * 24 * 60 * 60 * 1000 }
+};
+const validOfflineToken = await signOfflineClaims(sampleClaims);
+const validOfflineClaims = await verifyOfflineEntitlementToken(
+  validOfflineToken,
+  sampleClaims.userId,
+  cryptoTestNow,
+  ephemeralPublicJwk
+);
+assert.equal(validOfflineClaims?.tracks?.DECK_OIC_NW, sampleClaims.tracks.DECK_OIC_NW, 'A valid ECDSA-signed offline lease is accepted');
+assert.equal(validOfflineClaims?.admin, false, 'Ordinary signed offline leases do not gain administrator privileges');
+const adminOfflineClaims = {
+  v: 1,
+  userId: 'offline-admin-test-user',
+  issuedAt: cryptoTestNow,
+  admin: true,
+  tracks: {}
+};
+const validAdminOfflineToken = await signOfflineClaims(adminOfflineClaims);
+const verifiedAdminOfflineClaims = await verifyOfflineEntitlementToken(
+  validAdminOfflineToken,
+  adminOfflineClaims.userId,
+  cryptoTestNow,
+  ephemeralPublicJwk
+);
+assert.equal(verifiedAdminOfflineClaims?.admin, true, 'A server-signed administrator claim is recognized without inventing a track expiry');
+assert.equal(
+  await verifyOfflineEntitlementToken(
+    await signOfflineClaims({ ...adminOfflineClaims, tracks: { DECK_OIC_NW: cryptoTestNow + 7 * 24 * 60 * 60 * 1000 } }),
+    adminOfflineClaims.userId,
+    cryptoTestNow,
+    ephemeralPublicJwk
+  ),
+  null,
+  'Administrator leases cannot smuggle a synthetic per-track subscription expiry'
+);
+
+assert.equal(await verifyOfflineEntitlementToken(validOfflineToken, 'different-user', cryptoTestNow, ephemeralPublicJwk), null, 'Signed offline leases cannot be replayed across accounts');
+assert.equal(offlineEntitlementCrypto.includes('MAX_OFFLINE_ENTITLEMENT_AGE_MS'), false, 'Offline signed entitlement validity is not capped by an arbitrary token age');
+assert.equal(OFFLINE_CLOCK_ROLLBACK_TOLERANCE_MS, 5 * 60 * 1000, 'Offline lease validation allows no more than five minutes of clock skew');
+resetMonotonicOfflineEntitlementClock();
+const monotonicBase = cryptoTestNow;
+anchorMonotonicOfflineEntitlementClock(monotonicBase, 10_000);
+assert.equal(
+  effectiveOfflineEntitlementNowMonotonic(monotonicBase - 60 * 60 * 1000, monotonicBase, 70_000),
+  monotonicBase + 60_000,
+  'A wall-clock rollback while the PWA remains open cannot freeze the offline expiry countdown'
+);
+resetMonotonicOfflineEntitlementClock();
+assert.equal(
+  effectiveOfflineEntitlementNowMonotonic(cryptoTestNow - 6 * 60 * 1000, cryptoTestNow, 100),
+  null,
+  'After a browser restart, a clock behind the persisted high-water mark fails closed until corrected'
+);
+resetMonotonicOfflineEntitlementClock();
+assert.equal(
+  effectiveOfflineEntitlementNowMonotonic(cryptoTestNow + 60 * 60 * 1000, cryptoTestNow, 100),
+  cryptoTestNow + 60 * 60 * 1000,
+  'A forward clock adjustment is never allowed to extend offline access'
+);
+resetMonotonicOfflineEntitlementClock();
+assert.equal(
+  effectiveOfflineEntitlementNow(cryptoTestNow - 2 * 60 * 1000, cryptoTestNow),
+  cryptoTestNow,
+  'A small clock rollback cannot move the effective lease time backwards'
+);
+assert.equal(
+  effectiveOfflineEntitlementNow(cryptoTestNow - 6 * 60 * 1000, cryptoTestNow),
+  null,
+  'A material device-clock rollback rejects cached offline access'
+);
+const smallRollbackEffectiveNow = effectiveOfflineEntitlementNow(cryptoTestNow - 2 * 60 * 1000, cryptoTestNow);
+assert.ok(
+  await verifyOfflineEntitlementToken(validOfflineToken, sampleClaims.userId, smallRollbackEffectiveNow, ephemeralPublicJwk),
+  'A small device-clock rollback verifies a signed lease against the last observed time'
+);
+assert.equal(
+  effectiveOfflineEntitlementNow(cryptoTestNow + 2 * 60 * 1000, cryptoTestNow),
+  cryptoTestNow + 2 * 60 * 1000,
+  'A forward-moving device clock advances the offline lease high-water mark'
+);
+assert.equal(
+  effectiveOfflineEntitlementNow(Number.NaN, cryptoTestNow),
+  null,
+  'Invalid device time cannot validate an offline entitlement'
+);
+
+const longOfflineClaims = {
+  ...sampleClaims,
+  issuedAt: cryptoTestNow - 30 * 24 * 60 * 60 * 1000,
+  tracks: { DECK_OIC_NW: cryptoTestNow + 7 * 24 * 60 * 60 * 1000 }
+};
+const longOfflineToken = await signOfflineClaims(longOfflineClaims);
+assert.equal(
+  (await verifyOfflineEntitlementToken(longOfflineToken, sampleClaims.userId, cryptoTestNow, ephemeralPublicJwk))?.tracks?.DECK_OIC_NW,
+  longOfflineClaims.tracks.DECK_OIC_NW,
+  'A signed grant remains valid after more than 72 hours offline while the actual track expiry is still in the future'
+);
+const [validPayload, validSignature] = validOfflineToken.split('.');
+const alteredClaims = { ...sampleClaims, tracks: { DECK_OIC_NW: cryptoTestNow + 365 * 24 * 60 * 60 * 1000 } };
+const forgedExpiryToken = base64Url(Buffer.from(JSON.stringify(alteredClaims), 'utf8')) + '.' + validSignature;
+assert.equal(await verifyOfflineEntitlementToken(forgedExpiryToken, sampleClaims.userId, cryptoTestNow, ephemeralPublicJwk), null, 'Editing a signed expiry invalidates the signature');
+const expiredClaims = {
+  v: 1,
+  userId: sampleClaims.userId,
+  issuedAt: cryptoTestNow - 60_000,
+  tracks: { DECK_OIC_NW: cryptoTestNow - 1 }
+};
+const expiredToken = await signOfflineClaims(expiredClaims);
+const expiredSignedClaims = await verifyOfflineEntitlementToken(expiredToken, sampleClaims.userId, cryptoTestNow, ephemeralPublicJwk);
+assert.ok(expiredSignedClaims && expiredSignedClaims.tracks.DECK_OIC_NW <= cryptoTestNow, 'Signature verification does not make an expired track lease current');
+const unsupportedClaims = { ...sampleClaims, tracks: { ALL: cryptoTestNow + 60_000 } };
+const unsupportedToken = await signOfflineClaims(unsupportedClaims);
+assert.equal(await verifyOfflineEntitlementToken(unsupportedToken, sampleClaims.userId, cryptoTestNow, ephemeralPublicJwk), null, 'Unknown entitlement track identifiers are rejected');
+
+
+assert.ok(accountScreen.includes("status,granted_at,expires_at,renewed_at") && accountScreen.includes("function isCurrentLicense(item: OwnedTrack"), 'Account license display separates current access from past license records using entitlement status and expiry');
+assert.ok(accountScreen.includes('Expired and revoked licenses') && accountScreen.includes("const revoked = item.status === 'revoked'"), 'Account page lists expired and revoked licenses transparently');
+assert.ok(accountScreen.includes('EXPIRING SOON') && accountScreen.includes('Extend now to keep all remaining days.') && accountScreen.includes('EXTEND LICENSE'), 'Account warns about approaching expiry and offers an early extension that preserves remaining days');
+assert.ok(accountScreen.includes('GOOGLE PLAY ACTIVE') && accountScreen.includes('isGooglePlayOwned'), 'Google Play subscriptions remain visibly distinct and not payable through the PWA extension flow');
+assert.ok(accountScreen.includes('This is an account-retention safeguard, not extra paid access.'), 'The retention grace period is not presented as extra paid-track access');
+
+
+assert.ok(questionBank.includes('import { canAccessPaidTrack } from "./access.mjs";') && questionBank.includes('loadEntitlement(admin, user.id, track)'), 'Question-bank endpoint uses the shared tested access decision with an account-and-track-scoped entitlement lookup');
+assert.ok(questionBankAccessModule.includes("entitlement.status !== 'active'") && questionBankAccessModule.includes("expiresAt > now") && questionBankAccessModule.includes("entitlement.user_id !== expectedUserId") && questionBankAccessModule.includes("entitlement.track_id !== expectedTrack"), 'Access helper requires an active, unexpired entitlement matching both account and track');
+const accessNow = Date.UTC(2026, 0, 1);
+const validEntitlement = {
+  user_id: 'test-user-active',
+  track_id: 'DECK_OIC_NW',
+  status: 'active',
+  expires_at: new Date(accessNow + 60_000).toISOString()
+};
+assert.equal(canAccessPaidTrack({ userId: null, isAdmin: false, entitlement: validEntitlement, track: 'DECK_OIC_NW', now: accessNow }), false, 'Signed-out requests are denied even if an entitlement-shaped object is supplied');
+assert.equal(canAccessPaidTrack({ userId: 'test-user-free', isAdmin: false, entitlement: null, track: 'DECK_OIC_NW', now: accessNow }), false, 'Signed-in users without a license are denied paid-track access');
+assert.equal(canAccessPaidTrack({ userId: 'test-user-active', isAdmin: false, entitlement: validEntitlement, track: 'DECK_OIC_NW', now: accessNow }), true, 'A matching active unexpired license grants access to its own track');
+assert.equal(canAccessPaidTrack({ userId: 'test-user-active', isAdmin: false, entitlement: { ...validEntitlement, expires_at: new Date(accessNow).toISOString() }, track: 'DECK_OIC_NW', now: accessNow }), false, 'A license expiring at the current instant is not active');
+assert.equal(canAccessPaidTrack({ userId: 'test-user-active', isAdmin: false, entitlement: { ...validEntitlement, expires_at: new Date(accessNow - 1).toISOString() }, track: 'DECK_OIC_NW', now: accessNow }), false, 'Expired licenses are denied');
+assert.equal(canAccessPaidTrack({ userId: 'test-user-active', isAdmin: false, entitlement: { ...validEntitlement, status: 'revoked' }, track: 'DECK_OIC_NW', now: accessNow }), false, 'Revoked licenses are denied even when their recorded expiry is in the future');
+assert.equal(canAccessPaidTrack({ userId: 'test-user-active', isAdmin: false, entitlement: { ...validEntitlement, status: 'expired' }, track: 'DECK_OIC_NW', now: accessNow }), false, 'Entitlements marked expired are denied even with a future timestamp');
+assert.equal(canAccessPaidTrack({ userId: 'test-user-active', isAdmin: false, entitlement: { ...validEntitlement, expires_at: null }, track: 'DECK_OIC_NW', now: accessNow }), false, 'Licenses with a missing expiry fail closed');
+assert.equal(canAccessPaidTrack({ userId: 'test-user-active', isAdmin: false, entitlement: { ...validEntitlement, expires_at: 'not-a-date' }, track: 'DECK_OIC_NW', now: accessNow }), false, 'Licenses with an invalid expiry fail closed');
+assert.equal(canAccessPaidTrack({ userId: 'someone-else', isAdmin: false, entitlement: validEntitlement, track: 'DECK_OIC_NW', now: accessNow }), false, 'Entitlements cannot be replayed across user IDs');
+assert.equal(canAccessPaidTrack({ userId: 'test-user-active', isAdmin: false, entitlement: validEntitlement, track: 'GMDSS_GOC', now: accessNow }), false, 'A license for one track cannot unlock another track');
+assert.equal(canAccessPaidTrack({ userId: 'test-user-admin', isAdmin: true, entitlement: null, track: 'DECK_OIC_NW', now: accessNow }), true, 'Server-recognized admin access bypasses per-track entitlements');
+assert.equal(canAccessPaidTrack({ userId: null, isAdmin: true, entitlement: null, track: 'DECK_OIC_NW', now: accessNow }), false, 'Admin-shaped client inputs cannot grant access without an authenticated user');
+assert.equal(canAccessPaidTrack({ userId: 'test-user-free', isAdmin: 'true', entitlement: null, track: 'DECK_OIC_NW', now: accessNow }), false, 'A non-boolean admin flag cannot grant access');
+
+
+assert.ok(trackHubScreen.includes('getCachedOfflineEntitlementSnapshot(accountUserId ?? undefined)') && trackHubScreen.includes('offlineLicenseAdmin') && trackHubScreen.includes('offlineLicenseExpiry && offlineLicenseExpiry > Date.now()'), 'Offline panel distinguishes a signed administrator role from a paid per-track expiry');
+assert.ok(trackHubScreen.includes('DEVICE ONLINE') && trackHubScreen.includes('DEVICE OFFLINE') && trackHubScreen.includes('Last saved on this device'), 'Offline panel displays connection and last-saved state');
+assert.ok(trackHubScreen.includes('Reconnect before expiry to refresh your license.') && trackHubScreen.includes('Administrator access is verified on this device and has no subscription expiry.') && trackHubScreen.includes('valid offline license could not be verified on this device'), 'Offline panel explains paid expiry and no-expiry administrator role separately');
+assert.ok(trackHubScreen.includes("window.addEventListener('focus', refreshOfflineState)") && trackHubScreen.includes("window.addEventListener('online', updateOnline)"), 'Offline readiness refreshes when the app regains focus or connectivity');
+
+
+assert.ok(ordersHistory.includes("order.status === 'failed' && order.payment_method === 'PayMongo Checkout'") && ordersHistory.includes("'Checkout not completed'"), 'Expired/failed PayMongo checkout is not mislabeled as a rejected manual payment');
+assert.ok(ordersHistory.includes("'Awaiting earlier checkout payment'") && ordersHistory.includes('The former payment provider has not confirmed this payment yet.'), 'Pending historical checkout status explains the unresolved payment and next safe action');
+assert.ok(ordersHistory.includes('No license was activated from this checkout.') && ordersHistory.includes("order.status === 'failed'"), 'Failed or cancelled checkouts clearly explain that no access was granted and users can restart safely');
+assert.ok(ordersHistory.includes('This manual payment submission was rejected.') && ordersHistory.includes("order.status === 'submitted'"), 'Manual payment rejection remains distinct from an expired hosted checkout');
+
+
+const schedulerNow = 1_000_000;
+assert.equal(nextExpiryRefreshDelay([schedulerNow + 10_000, schedulerNow + 5_000], schedulerNow), 5_250, 'Expiry scheduler chooses the nearest future entitlement and adds only a small post-expiry buffer');
+assert.equal(nextExpiryRefreshDelay([schedulerNow - 1, 'invalid'], schedulerNow), null, 'Expired and malformed dates do not schedule a timer');
+assert.equal(nextExpiryRefreshDelay([], schedulerNow), null, 'No entitlements means no expiry timer');
+assert.equal(nextExpiryRefreshDelay([schedulerNow + 5_000_000_000], schedulerNow), MAX_EXPIRY_REFRESH_TIMEOUT_MS, 'Distant expiries are clamped below the browser maximum timeout and can be re-armed');
+assert.equal(nextExpiryRefreshDelay([schedulerNow + 10_000], schedulerNow, 0), null, 'Invalid timeout bounds fail closed');
+assert.ok(licenseStore.includes('scheduleEntitlementExpiryRefresh') && licenseStore.includes('entitlementExpiryRevision'), 'License store schedules expiry refresh and exposes a revision for dependent account UI');
+assert.ok(accountScreen.includes('refreshAccount(true, false)') && accountScreen.includes('Preserve the last known license display during network outages'), 'Account expiry refresh is quiet and does not erase known license details on a temporary network failure');
+
+
+const snapshotCryptoKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+const syntheticSnapshot = {
+  sessionId: 'test-session',
+  questions: [{ id: 'Q-1', track: 'DECK_OIC_NW', competenceId: 'C1', questionText: 'confidential synthetic question', options: ['Option A', 'Option B'], correctAnswerIndex: 1, topic: 'test', functionId: 'F1' }],
+  answers: {}, currentIndex: 0, track: 'DECK_OIC_NW', competenceId: 'C1', part: null,
+  mode: 'PRACTICE', isFreeSession: false, startedAt: 1, timeLimitSec: 0, timeLeftSec: 0, streak: 0, bestStreak: 0, finished: false
+};
+const encryptedSnapshot = await encryptJsonPayload(syntheticSnapshot, snapshotCryptoKey, new Uint8Array(12).fill(7));
+assert.equal((await decryptJsonPayload(encryptedSnapshot.iv, encryptedSnapshot.ciphertext, snapshotCryptoKey)).questions[0].questionText, 'confidential synthetic question', 'Encrypted session snapshots round-trip');
+assert.equal(new TextDecoder().decode(encryptedSnapshot.ciphertext).includes('confidential synthetic question'), false, 'Ciphertext does not expose the synthetic question text');
+const tamperedSnapshotCiphertext = encryptedSnapshot.ciphertext.slice();
+tamperedSnapshotCiphertext[0] ^= 1;
+await assert.rejects(() => decryptJsonPayload(encryptedSnapshot.iv, tamperedSnapshotCiphertext, snapshotCryptoKey), { name: 'OperationError' }, 'Tampered session snapshots fail authenticated decryption');
+assert.ok(sessionArchive.includes('DATABASE_VERSION = 2') && sessionArchive.includes('encryptJsonPayload') && sessionArchive.includes('decryptJsonPayload') && sessionArchive.includes('migrateLegacySnapshots'), 'Session archive encrypts records and migrates legacy plaintext snapshots');
+assert.ok(!sessionArchive.includes("db.put('snapshots', { id, snapshot })"), 'Session archive never directly writes plaintext question snapshots');
+assert.ok(!practiceStore.includes("localStorage.setItem('hyperion-saved-practice'") && practiceStore.includes('migrateLegacyLocalStorageSavedPractice') && practiceStore.includes('never load it directly'), 'Question-containing session snapshots are removed from new localStorage writes and legacy copies are migrated before restore');
+assert.ok(practiceStore.includes('The saved question snapshot is unavailable'), 'Resume fails clearly when no encrypted session snapshot is available instead of loading raw question text');
+const saveProgressStart = practiceStore.indexOf('saveProgress: async () => {');
+const snapshotWritePosition = practiceStore.indexOf('await saveSessionSnapshot(snapshot.sessionId, snapshot)', saveProgressStart);
+const historyWritePosition = practiceStore.indexOf('useHistoryStore.getState().saveSession({', saveProgressStart);
+assert.ok(practiceStore.includes('saveProgress: () => Promise<boolean>') && snapshotWritePosition >= saveProgressStart && historyWritePosition > snapshotWritePosition, 'History is recorded only after the encrypted session snapshot is safely persisted');
+
+const autoSaveStart = practiceStore.indexOf('function persistActiveSession(s: PracticeState): Promise<void> {');
+const autoSaveWritePosition = practiceStore.indexOf('saveSessionSnapshot(snapshot.sessionId, snapshot)', autoSaveStart);
+const autoSaveHistoryPosition = practiceStore.indexOf('useHistoryStore.getState().saveSession({', autoSaveStart);
+assert.ok(autoSaveWritePosition >= autoSaveStart && autoSaveHistoryPosition > autoSaveWritePosition && practiceStore.includes('return saveSessionSnapshot(snapshot.sessionId, snapshot).then(() => {') && practiceStore.includes('await persistActiveSession(get())'), 'Automatic autosave records resumable History only after the encrypted snapshot write succeeds');
+assert.ok(practiceStore.includes('Avoid resurrecting a History row after this session was reset or finished while saving'), 'Late autosaves do not restore History after a session has ended');
+assert.ok(practiceQuizScreen.includes('if (!resumeSessionId) return') && !practiceQuizScreen.includes('void restoreSavedProgress()'), 'Bare practice URLs must not restore the newest saved session from an unrelated track');
+
+assert.ok(practiceStore.includes('await deleteSessionSnapshot(snapshot.sessionId).catch(() => undefined)'), 'A session snapshot is removed if its History metadata cannot be saved');
+assert.ok(practiceQuizScreen.includes('saved = await saveProgress()') && practiceQuizScreen.includes('Your session is still open') && practiceQuizScreen.includes('disabled={savingProgress}'), 'Save failure keeps the user in the session and prevents duplicate save requests');
+assert.ok(!practiceQuizScreen.includes('aria-label="Back">← Back'), 'The question screen has no redundant second Back button inside the question content');
+
+const androidMaterialIcons = await read('../src/components/MaterialIcon.tsx');
+const desktopAccountTrigger = await read('../src/components/DesktopAccountMenu.tsx');
+const firstVisitCookieConsent = await read('../src/components/CookieConsent.tsx');
+const allTrackHubModes = await read('../src/screens/TrackHubScreen.tsx');
+assert.ok(practiceQuizScreen.includes('<MaterialIcon name="gridView" size={22} />') && !practiceQuizScreen.includes('>▦</button>') && androidMaterialIcons.includes('"gridView"'), 'Practice and drill use the same GridView palette vector as the Android application');
+assert.ok(historyScreen.includes('<MaterialIcon name="filterList" size={20} />') && androidMaterialIcons.includes('"filterList"'), 'History audit uses the Android FilterList palette vector');
+assert.ok(desktopAccountTrigger.includes("onClick={() => { setOpen(false); navigate('/account?tab=payments') }}") && desktopAccountTrigger.includes('onMouseEnter={() => setOpen(true)}'), 'Desktop Account clicks open Bond Store while hovering shows its dropdown');
+assert.ok(['school','tune','menuBook','timer','style','autoFixHigh','analytics','search'].every(icon => allTrackHubModes.includes("icon: '" + icon + "'")) && allTrackHubModes.includes("<MaterialIcon name={mode.locked ? 'lock' : mode.icon}"), 'Every track reuses the eight Android Material mode icons including lock-state parity');
+assert.ok(firstVisitCookieConsent.includes("useState(() => !hasCookieChoice())") && firstVisitCookieConsent.includes("'hyperion-cookie-consent'") && firstVisitCookieConsent.includes("choose('essential')") && firstVisitCookieConsent.includes("choose('accepted')"), 'First visit without a stored cookie choice shows Accept/Essential-only banner and persists the explicit selection');
+
+
+const sessionElapsedTimer = await read('../src/components/SessionElapsedTimer.tsx');
+assert.ok(practiceQuizScreen.includes('quiz-heading-with-timer') && practiceQuizScreen.includes('<SessionElapsedTimer startedAt={startedAt} inline />'), 'Practice and drill place the elapsed timer alongside the main question count for every track');
+assert.ok(!practiceQuizScreen.includes('Q {currentIndex + 1} / {questions.length}') && !practiceQuizScreen.includes('{q.topic}'), 'Practice and drill do not show a duplicate question-count row or repeat the topic inside the question box');
+assert.ok(quickScanViewerScreen.includes('quick-scan-progress-timer') && quickScanViewerScreen.includes('<SessionElapsedTimer startedAt={startedAt} inline />') && !quickScanViewerScreen.includes('{q.topic}'), 'Quick Scan aligns its timer with item progress and does not repeat topic text in the question card');
+assert.ok(!mockExam.includes('{q.topic}') && mockExam.includes('QUESTION {index + 1} OF {questions.length}'), 'Mock exam retains per-question numbering but removes topic titles from question content');
+assert.ok(sessionElapsedTimer.includes('inline = false') && sessionElapsedTimer.includes('margin: inline ? 0'), 'Inline elapsed display is optional and existing timer callers preserve previous layout');
+assert.ok(indexCss.includes('.quiz-heading-with-timer') && indexCss.includes('.quick-scan-progress-timer'), 'Question headings have responsive compact timer-aligned styling');
+const offlineHubScreen = await read('../src/screens/TrackHubScreen.tsx');
+const offlineHubStyles = await read('../src/screens/TrackHubScreen.css');
+assert.ok(offlineHubScreen.includes('await downloadOfflinePack(track, freeOnly, (downloaded, total) =>') && offlineHubScreen.includes('downloaded, total,') && offlineHubScreen.includes("phase: total > 0 && downloaded >= total ? 'saving' : 'downloading'"), 'Background free and licensed offline packs report real question counts and wait for verified media save');
+assert.ok(offlineHubScreen.includes("const downloadPercent = hasMeasuredProgress") && offlineHubScreen.includes('Math.min(99,') && offlineHubScreen.includes('offlineStatus?.questionCount.toLocaleString()'), 'Offline progress never claims 100% before the complete encrypted pack is saved and then shows real saved counts');
+assert.ok(offlineHubScreen.includes('currentOfflineTransfer') && offlineHubScreen.includes('hyperion:offline-transfer') && offlineHubScreen.includes('accountUserId !== undefined && transfer.trackId === info.trackId && transfer.userId === accountUserId'), 'Offline progress survives remounts and scopes paid users or anonymous free transfers to the correct track');
+assert.ok(offlineHubScreen.includes('role="progressbar"') && offlineHubScreen.includes('aria-valuenow=') && offlineHubScreen.includes('hub-offline-spinner'), 'Offline readiness exposes accessible progress and a spinner while checking or downloading');
+assert.ok(offlineHubStyles.includes('.hub-offline-progress-track') && offlineHubStyles.includes('hyperion-offline-indeterminate') && offlineHubStyles.includes('hyperion-offline-spin'), 'Offline track UI styles include determinate and indeterminate progress animations');
+
+const questionBookmarkButton = await read('../src/components/QuestionBookmarkButton.tsx');
+assert.ok(questionBookmarkButton.includes('<path d="M6.75 4.25A1.75 1.75') && questionBookmarkButton.includes('aria-pressed={bookmarked}') && app.includes('QuestionBookmarkButton'), 'The shared question bookmark control uses an accessible outline SVG');
+assert.ok(app.includes('!isMockRunner && <QuestionBookmarkButton') && mockExam.includes('questionNumber={index + 1}') && mockExam.includes('question={q}'), 'Scrolling mock exams bookmark each question rather than a hidden current index');
+assert.ok(app.includes('viewBox="0 0 24 24" width="27" height="27" fill="currentColor"') && app.includes('aria-expanded={settingsOpen}'), 'The question header uses a clean accessible gear SVG for settings');
+assert.ok(!app.includes("'♧'") && !app.includes('>⚙</button>'), 'Emoji-like bookmark and gear glyphs are not used in the question header');
+assert.ok(vaultScreen.includes("createSavedQuestionSelection('mistakes'") && vaultScreen.includes('saved mistakes remain on this device'), 'Mistakes open a durable saved-set configuration instead of starting before configuration');
+assert.ok(!practiceStore.includes("localStorage.setItem('hyperion-saved-practice'") && practiceStore.includes('migrateLegacyLocalStorageSavedPractice') && practiceStore.includes('never load it directly'), 'Question-containing session snapshots are removed from new localStorage writes and legacy copies are migrated before restore');
+assert.ok(practiceStore.includes('The saved question snapshot is unavailable'), 'Resume fails clearly when no encrypted session snapshot is available instead of loading raw question text');
+
+assert.ok(app.includes("const PracticeQuizScreen = lazy(() => import('./screens/PracticeQuizScreen'))") && app.includes("const AdminQuestionBankScreen = lazy(() => import('./screens/AdminQuestionBankScreen'))"), 'Heavy learning and admin screens load as separate route chunks');
 assert.ok(app.includes('<Suspense fallback=') && app.includes('Loading Hyperion…'), 'Lazy routes present an accessible loading fallback while a screen chunk loads');
 assert.ok(app.includes('<RouteErrorBoundary>') && routeErrorBoundary.includes('role="alert"') && routeErrorBoundary.includes('window.location.reload()') && routeErrorBoundary.includes('Reload Hyperion'), 'Failed lazy routes show an accessible recovery screen with a reload action');
 assert.equal((app.match(/^import .* from '\.\/screens\//gm) || []).length, 0, 'Route screen components are not eagerly imported into the main application entry');
