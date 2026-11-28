@@ -6,6 +6,7 @@ type JsonRecord = Record<string, unknown>
 
 const TRACKS = ['DECK_OIC_NW', 'GMDSS_GOC', 'ENGINE_OIC_EW', 'DECK_MGT', 'ENGINE_MGT'] as const
 const QUESTION_STORAGE_KEYS = ['hyperion-bookmarks', 'hyperion-vault'] as const
+const BOOKMARK_CLOUD_POLICY = 'bookmarks-only-v1'
 const INCREMENTAL_STORAGE_KEYS = [
   'hyperion-history', 'hyperion-study-time', 'hyperion-vault', 'hyperion-bookmarks',
   'hyperion-saved-practice', 'hyperion-mock-exam-plan-v1',
@@ -170,6 +171,38 @@ async function readRequestBody(req: Request, maxBytes: number): Promise<string> 
 
 function isRecord(value: unknown): value is JsonRecord {
   return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function projectCloudBookmarks(input: unknown): JsonRecord {
+  if (!isRecord(input) || input.version !== 1 || !isRecord(input.storage)) {
+    throw new Error('Invalid learning progress snapshot.')
+  }
+  const storage = input.storage as JsonRecord
+  const rawLedger = storage['hyperion-progress-deletions']
+  let bookmarks: JsonRecord = {}
+  if (typeof rawLedger === 'string') {
+    const ledger = JSON.parse(rawLedger) as unknown
+    if (!isRecord(ledger) || (ledger.bookmarks != null && !isRecord(ledger.bookmarks))) {
+      throw new Error('Invalid bookmark deletion ledger.')
+    }
+    bookmarks = isRecord(ledger.bookmarks) ? ledger.bookmarks : {}
+    if (Object.entries(bookmarks).some(([id, marker]) => !id || !isRecord(marker) ||
+        typeof marker.at !== 'number' || !Number.isFinite(marker.at) || marker.at <= 0 ||
+        typeof marker.deleted !== 'boolean')) {
+      throw new Error('Invalid bookmark deletion marker.')
+    }
+  }
+  return {
+    version: 1,
+    savedAt: typeof input.savedAt === 'number' ? input.savedAt : 0,
+    activeSessionChangedAt: 0,
+    changedSections: [],
+    activeSession: null,
+    storage: {
+      'hyperion-bookmarks': storage['hyperion-bookmarks'] ?? null,
+      'hyperion-progress-deletions': JSON.stringify({ version: 1, bookmarks })
+    }
+  }
 }
 
 function isTrackId(value: unknown): value is TrackId {
@@ -451,12 +484,20 @@ Deno.serve(async req => {
     return json(req, { error: 'Invalid request.' }, 400)
   }
 
+  // Old clients apply absent snapshot sections as local deletions. Refuse their
+  // progress calls before reading any compact cloud record or accepting writes.
+  if (['read', 'write', 'read-sections', 'write-sections', 'recover-saved'].includes(String(body.action))) {
+    if (body.cloud_policy !== BOOKMARK_CLOUD_POLICY) {
+      return json(req, { error: 'Update Hyperion to synchronize bookmarks. Local study progress is retained.', upgrade_required: true }, 426)
+    }
+    if (body.action !== 'read' && body.action !== 'write') {
+      return json(req, { error: 'Cloud synchronization now supports bookmarks only.' }, 410)
+    }
+  }
+
   // Complete question-and-answer session audits are now local encrypted saves.
-  // Reject old-client uploads explicitly rather than returning a false cloud
-  // backup acknowledgement. An operator-only rollout override permits safe
-  // rollback while historical remote archives remain readable.
-  if ((body.action === 'write-session' || body.action === 'write-sessions') &&
-      Deno.env.get('ENABLE_LEGACY_CLOUD_SESSION_WRITES') !== 'true') {
+  // Never permit a legacy upload to repopulate the retired cloud archive table.
+  if (body.action === 'write-session' || body.action === 'write-sessions') {
     return json(req, {
       error: 'Cloud session archives are discontinued. The encrypted local copy remains available.',
       local_only: true
@@ -679,7 +720,7 @@ Deno.serve(async req => {
     }
 
     try {
-      const sanitized = await sanitizeSnapshot(client, snapshotData, allowedTracks)
+      const sanitized = projectCloudBookmarks(await sanitizeSnapshot(client, projectCloudBookmarks(snapshotData), allowedTracks))
       // Compare only after fresh entitlement/question authorization. A DB revision
       // alone cannot detect license expiry or changes to the free question pool.
       // Include the account and row revision so confirmations cannot cross accounts
@@ -710,6 +751,9 @@ Deno.serve(async req => {
       return json(req, { error: 'The progress version is invalid.' }, 400)
     }
 
+    let bookmarkSnapshot: JsonRecord
+    try { bookmarkSnapshot = projectCloudBookmarks(body.data) }
+    catch { return json(req, { error: 'Invalid bookmark snapshot or deletion markers.' }, 400) }
     try {
       // Compare the snapshot inside Postgres and return only a small status string.
       // Selecting data here used to transfer the entire 200–400 KB JSONB snapshot
@@ -719,7 +763,7 @@ Deno.serve(async req => {
         {
           p_user_id: user.id,
           p_expected_updated_at: expectedUpdatedAt,
-          p_data: body.data
+          p_data: bookmarkSnapshot
         }
       )
       if (comparisonError) return json(req, { error: 'Could not check the progress version.' }, 500)
@@ -749,7 +793,7 @@ Deno.serve(async req => {
         return json(req, { error: 'Cloud progress requires a licensed or historically licensed track.' }, 403)
       }
 
-      const sanitized = await sanitizeSnapshot(client, body.data, allowedTracks)
+      const sanitized = projectCloudBookmarks(await sanitizeSnapshot(client, bookmarkSnapshot, allowedTracks))
       if (expectedUpdatedAt === null) {
         // First writer inserts; a competing first writer receives a conflict.
         const { data, error } = await admin.from('user_learning_progress')

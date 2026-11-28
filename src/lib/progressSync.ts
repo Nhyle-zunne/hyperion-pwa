@@ -17,6 +17,7 @@ import { supabase, supabaseUrl, supabaseAnonKey } from './supabase'
 import { invokeCompressedProgressWrite } from './progressUploadTransport'
 import { recoverSavedCollections, readEncryptedPersistedValue, removeEncryptedPersistedValue, writeEncryptedPersistedValue } from './encryptedPersistStorage'
 import { filterProgressCollection, mergeProgressDeletionLedgers } from './progressDeletionLedger'
+import { BOOKMARKS_CLOUD_POLICY, overlayCloudBookmarks, projectBookmarkSnapshot } from './bookmarksCloudPolicy.mjs'
 
 const OWNER_KEY = 'hyperion-progress-owner'
 const LOCAL_DIRTY_KEY = 'hyperion-progress-unclaimed-dirty'
@@ -217,12 +218,7 @@ async function rememberCloudSavedSessions(userId: string, snapshot: LearningProg
 }
 
 function progressSignature(snapshot: LearningProgressSnapshot): string {
-  return JSON.stringify({
-    version: snapshot.version,
-    activeSessionChangedAt: snapshot.activeSessionChangedAt,
-    storage: snapshot.storage,
-    activeSession: snapshot.activeSession
-  })
+  return JSON.stringify(projectBookmarkSnapshot(snapshot).storage)
 }
 
 let lastUploadedUserId: string | null = null
@@ -588,6 +584,12 @@ function mergeSnapshots(
   }
 }
 
+function mergeCloudBookmarks(local: LearningProgressSnapshot, remote: LearningProgressSnapshot): LearningProgressSnapshot {
+  // A compact cloud read must never be applied as a whole local snapshot:
+  // absent remote history, mistakes and sessions are NOT deletion instructions.
+  return mergeSnapshots(local, overlayCloudBookmarks(local, remote), local.changedSections, true)
+}
+
 function activeSessionFrom(snapshot: LearningProgressSnapshot): ActiveSessionSnapshot | null {
   const s = snapshot.activeSession
   if (!s || !Array.isArray(s.questions) || !s.questions.length || !s.track || s.finished) return null
@@ -845,7 +847,7 @@ async function uploadSnapshot(): Promise<void> {
     if (!cloudVersionLoaded) {
       if (!isCurrent()) return
       const { data: latestResult, error: readError } = await supabase.functions.invoke('learning-progress', {
-        headers: { Authorization: `Bearer ${sessionData.session.access_token}` }, body: { action: 'read' }
+        headers: { Authorization: `Bearer ${sessionData.session.access_token}` }, body: { action: 'read', cloud_policy: BOOKMARKS_CLOUD_POLICY }
       })
       if (!isCurrent()) return
       if (readError) throw readError
@@ -860,13 +862,13 @@ async function uploadSnapshot(): Promise<void> {
     let saved = false
 
     for (let attempt = 0; attempt < 3; attempt++) {
-      const snapshotToUpload = latestSnapshot
-        ? mergeSnapshots(snapshot, latestSnapshot, snapshot.changedSections, false, knownCloudSavedSessions.get(userId))
-        : snapshot
-      snapshotToUpload.changedSections = []
+      const snapshotToUpload = projectBookmarkSnapshot(latestSnapshot
+        ? mergeCloudBookmarks(snapshot, latestSnapshot)
+        : snapshot)
       if (!isCurrent()) return
       const { data: writeResult, error: writeError } = await invokeCompressedProgressWrite({
         action: 'write',
+        cloud_policy: BOOKMARKS_CLOUD_POLICY,
         data: snapshotToUpload,
         expected_updated_at: expectedUpdatedAt
       }, sessionData.session.access_token, isCurrent,
@@ -902,7 +904,7 @@ async function uploadSnapshot(): Promise<void> {
 
       if (!isCurrent()) return
       const refreshed = await supabase.functions.invoke('learning-progress', {
-        headers: { Authorization: `Bearer ${sessionData.session.access_token}` }, body: { action: 'read' }
+        headers: { Authorization: `Bearer ${sessionData.session.access_token}` }, body: { action: 'read', cloud_policy: BOOKMARKS_CLOUD_POLICY }
       })
       if (!isCurrent()) return
       if (refreshed.error) throw refreshed.error
@@ -981,17 +983,6 @@ function armProgressRetry(userId: string, at: number): void {
 
 function scheduleProgressRetry(userId: string): void {
   armProgressRetry(userId, requestPolicy.fail(userId))
-}
-
-async function recoverCloudCollections(userId: string, accessToken: string, missingRow = false, epoch = authEpoch): Promise<boolean> {
-  if (epoch !== authEpoch || !canSyncCloudProgress(userId) || !requestPolicy.needsRecovery(userId, missingRow)) return false
-  try {
-    const result = await supabase!.functions.invoke('learning-progress', { headers: { Authorization: `Bearer ${accessToken}` }, body: { action: 'recover-saved' } })
-    if (epoch !== authEpoch || !canSyncCloudProgress(userId) || authIdentity !== userId) return false
-    if (result.error || result.data?.ok !== true) throw result.error || new Error('Recovery was not acknowledged.')
-    requestPolicy.recovered(userId)
-    return true
-  } catch { requestPolicy.recoveryFailed(userId); return false }
 }
 
 const initializationPromises = new Map<string, { epoch: number; promise: Promise<void> }>()
@@ -1109,25 +1100,16 @@ async function initializeUserInternal(userId: string, force: boolean, epoch: num
 
   let row: CloudProgressRow | null = null
   try {
-    await recoverCloudCollections(userId, sessionData.session.access_token)
-    if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
     if (!canSyncCloudProgress(userId) || epoch !== authEpoch) return
     const cachedRead = previousVerifiedRead?.userId === userId ? previousVerifiedRead : null
     let data = await fetchProgressWithCache(body => {
       if (generation !== currentGeneration || epoch !== authEpoch || !canSyncCloudProgress(userId) ||
           (authIdentity !== undefined && authIdentity !== userId)) throw new Error('Account changed during progress read.')
       return supabase!.functions.invoke('learning-progress', {
-        headers: { Authorization: `Bearer ${sessionData.session.access_token}` }, body
+        headers: { Authorization: `Bearer ${sessionData.session.access_token}` }, body: { ...body, cloud_policy: BOOKMARKS_CLOUD_POLICY }
       })
     }, cachedRead, userId)
     if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
-    if (!data?.data && await recoverCloudCollections(userId, sessionData.session.access_token, true)) {
-      if (generation !== currentGeneration || epoch !== authEpoch || !canSyncCloudProgress(userId)) return
-      const reread = await supabase.functions.invoke('learning-progress', { headers: { Authorization: `Bearer ${sessionData.session.access_token}` }, body: { action: 'read' } })
-      if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
-      if (reread.error) throw reread.error
-      data = reread.data
-    }
     if (data?.data && isSnapshot(data.data) && typeof data.snapshot_hash === 'string' &&
         /^[a-f0-9]{64}$/.test(data.snapshot_hash)) {
       previousVerifiedRead = { userId, snapshot: structuredClone(data.data), hash: data.snapshot_hash,
@@ -1180,18 +1162,18 @@ async function initializeUserInternal(userId: string, force: boolean, epoch: num
     // The browser previously belonged to a different account. Never merge its data
     // into this account; replace it with this user's cloud record or a clean state.
     if (remoteSnapshot) {
-      snapshotToApply = remoteSnapshot
+      snapshotToApply = mergeCloudBookmarks(localSnapshot, remoteSnapshot)
     } else {
       await clearLocalProgress()
       snapshotToApply = captureSnapshot()
       shouldUpload = true
     }
   } else if (remoteSnapshot && owner === userId && !localDirty) {
-    snapshotToApply = mergeSnapshots(localSnapshot, remoteSnapshot, [], true, knownCloudSavedSessions.get(userId))
+    snapshotToApply = mergeCloudBookmarks(localSnapshot, remoteSnapshot)
     shouldUpload = progressSignature(snapshotToApply) !== progressSignature(remoteSnapshot)
   } else if (remoteSnapshot && (owner == null || localDirty)) {
-    snapshotToApply = mergeSnapshots(localSnapshot, remoteSnapshot, owner === userId ? localSnapshot.changedSections : [], owner == null, knownCloudSavedSessions.get(userId))
-    shouldUpload = true
+    snapshotToApply = mergeCloudBookmarks(localSnapshot, remoteSnapshot)
+    shouldUpload = progressSignature(snapshotToApply) !== progressSignature(remoteSnapshot)
   } else {
     // First login migrates this device's local progress. Existing owner data is kept
     // when a cloud row does not exist, which also recovers from a server-side outage.
@@ -1227,7 +1209,7 @@ async function initializeUserInternal(userId: string, force: boolean, epoch: num
 
   activeUserId = userId
   if (!shouldUpload) {
-    cloudSnapshot = snapshotToApply
+    cloudSnapshot = remoteSnapshot
     lastUploadedUserId = userId
     lastUploadedSignature = progressSignature(captureSnapshot())
     try {

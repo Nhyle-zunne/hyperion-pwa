@@ -304,7 +304,7 @@ assert.ok(termsScreen.includes('3.1 Google Play subscriptions (Android)') && ter
 assert.ok(termsScreen.includes('recognize eligible active entitlements from either source') && termsScreen.includes('do not automatically renew'), 'Terms explain account-based license linking and fixed-term website non-renewal');
 assert.ok(termsScreen.includes('play.google.com/store/account/subscriptions') && termsScreen.includes('does not cancel a Google Play subscription'), 'Terms provide the correct Play subscription management path and cancellation separation');
 assert.ok(termsScreen.includes('October 30, 2026'), 'Terms updated date matches the latest substantive revision');
-assert.ok(privacyScreen.includes('Firebase Remote Config') && privacyScreen.includes('PayMongo') && privacyScreen.includes('daily check-in/streak information') && privacyScreen.includes('do not sell personal information for advertising'), 'Privacy policy describes current configuration checks, payment processing, and progress handling without claiming an unused analytics SDK');
+assert.ok(privacyScreen.includes('Firebase Remote Config') && privacyScreen.includes('PayMongo') && privacyScreen.includes('bookmarks and bookmark deletion markers only') && privacyScreen.includes('remain on the originating device') && privacyScreen.includes('do not sell personal information for advertising'), 'Privacy policy describes bookmarks-only cloud storage and device-local learning history without claiming an unused analytics SDK');
 assert.ok(privacyScreen.includes('does not cancel a Google Play subscription') && privacyScreen.includes('Google Play and website purchases are billed through different systems'), 'Privacy policy explains separate billing and account-deletion effects');
 assert.ok(privacyScreen.includes('href="/account?tab=delete"') && !privacyScreen.includes('hyperionmaritime.org/delete-account'), 'Privacy policy links to the real in-app website account-deletion route');
 assert.ok(privacyScreen.includes('October 31, 2026'), 'Privacy policy updated date matches the latest substantive revision');
@@ -936,8 +936,8 @@ assert.ok(
   learningProgressFunction.includes('PROGRESS_ROW_CACHE_TTL_MS') &&
   learningProgressFunction.includes("select('updated_at')") &&
   learningProgressFunction.includes('revision.updated_at === cached.updatedAt') &&
-  learningProgressFunction.includes('sanitizeSnapshot(client, snapshotData, allowedTracks)'),
-  'Warm-isolate progress reads verify the latest DB version and re-sanitize cached data against current entitlements'
+  learningProgressFunction.includes('sanitizeSnapshot(client, projectCloudBookmarks(snapshotData), allowedTracks)'),
+  'Warm-isolate progress reads verify the DB version and current question access while returning only bookmarked data'
 );
 
 assert.ok(progressPrivilegeMigration.includes('alter table public.user_learning_progress enable row level security') && progressPrivilegeMigration.includes('drop policy if exists "Users can read their own learning progress"'), 'Learning progress remains RLS-enabled without direct per-user JSON read policies');

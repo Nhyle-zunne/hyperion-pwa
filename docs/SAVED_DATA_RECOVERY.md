@@ -1,6 +1,12 @@
 # Saved study data preservation and recovery
 
-## Current cloud-storage policy (November 2026)
+## Current cloud-storage policy (November 29, 2026)
+
+Only bookmarks and bookmark deletion markers are eligible for cloud learning-progress synchronization once the bookmarks-only client/server rollout is complete. Mistakes, study history, question attempts, study time, active sessions and full saved sessions remain on each device. The PWA keeps its encrypted account-bound IndexedDB cache and saved-session store; Android retains Room/SQLite records. Neither cleanup nor cloud hydration intentionally clears these local stores. Users lose cloud recovery of all non-bookmark study data after cleanup, and clearing browser data or uninstalling Android may remove the sole surviving copy.
+
+Older clients that do not identify `cloud_policy: bookmarks-only-v1` receive HTTP 426 for progress read/write, so they do not apply missing cloud sections as deletion instructions. Old installed Android builds cannot synchronize bookmarks until the user ships an updated version. The retired `read-sections`, `write-sections`, and `recover-saved` endpoints return HTTP 410 to upgraded clients. Historical cloud archives/revisions were slated for a separately verified, specifically approved cleanup; see the current project rollout record before interpreting old recovery procedures below.
+
+### Prior single-current-snapshot policy (retired)
 
 Licensed and historically licensed accounts keep a single, owner-bound current progress backup in Supabase, including bookmarks, mistakes, and resumable progress summaries. New complete question-and-answer session archives remain encrypted in local IndexedDB and are no longer uploaded. The Android reviewer continues to keep its local data, and never-licensed free accounts no longer create cloud study-progress records. Account, licensing, and entitlement records are unaffected.
 
