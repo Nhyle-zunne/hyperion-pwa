@@ -34,7 +34,7 @@ function setup({ paid = false, row = null } = {}) {
     console,
     require: name => {
       if (name === 'npm:@supabase/supabase-js@2') return { createClient: () => admin }
-      if (name.endsWith('/activePaidEntitlements.ts')) return { loadActivePaidEntitlements: async () => [] }
+      if (name.endsWith('/activePaidEntitlements.ts')) return { loadActivePaidEntitlements: async () => paid ? [{ track_id: 'DECK_OIC_NW' }] : [] }
       throw new Error('Unexpected import ' + name)
     }, exports: {}
   }
@@ -77,7 +77,7 @@ test('upgraded clients read compact mastery and old bookmark-only clients ignore
     'hyperion-bookmarks': null, 'hyperion-mastered': mastered,
     'hyperion-history': 'NOT A CLOUD RECORD'
   } }, updated_at: '2026-11-29T00:00:00Z' }
-  const { send } = setup({ row })
+  const { send } = setup({ paid: true, row })
   const next = await send({ action: 'read', cloud_policy: 'bookmarks-mastery-v1' })
   assert.equal(next.status, 200)
   assert.deepEqual(JSON.parse((await next.json()).data.storage['hyperion-mastered']), JSON.parse(mastered).slice(0, 1), 'unlicensed tracks are not shared')
