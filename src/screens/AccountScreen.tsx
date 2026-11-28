@@ -13,6 +13,7 @@ import { withPageLoading } from '../lib/pageLoading'
 import type { LicenseTerm, PaidTrack } from '../lib/supabase'
 import { useLicenseStore } from '../stores/licenseStore'
 import { getCachedOfflineEntitlementSnapshot, type CachedOfflineEntitlementSnapshot } from '../lib/offlineQuestionCache'
+import { getAccountLicenseEmptyMode, getAccountLicenseVisibleRows, getAccountOrderRows } from '../lib/accountLicenseOverview.mjs'
 import { canPerformPwaPaymentAction, PWA_PURCHASE_PAUSE_NOTICE } from '../lib/pwaPurchaseAvailability'
 import { useOfflineAdminAccess } from '../hooks/useOfflineAdminAccess'
 import { useWebsiteCheckoutAvailability } from '../hooks/useWebsiteCheckoutAvailability'
@@ -89,6 +90,18 @@ function isCurrentLicense(item: OwnedTrack, now = Date.now()) {
   const expiresAt = item.expires_at ? Date.parse(item.expires_at) : 0
   return item.status === 'active' && Number.isFinite(expiresAt) && expiresAt > now
 }
+function SavedOfflineLicenseRows({ snapshot }: { snapshot: CachedOfflineEntitlementSnapshot }) {
+  if (snapshot.isAdmin) return <p role="status">Administrator access · All reviewer tracks available offline.</p>
+  return <>{PAID_PRODUCTS.filter(item => snapshot.trackExpiries[item.trackLabel as keyof typeof snapshot.trackExpiries]).map(item =>
+    <div key={item.code} style={{ padding: '.75rem 0', borderBottom: '1px solid var(--border)' }}>
+      <strong>✓ {item.label}</strong>
+      <div style={{ color: 'var(--text-muted)', fontSize: '.86rem', marginTop: '.25rem' }}>
+        {new Date(snapshot.trackExpiries[item.trackLabel as keyof typeof snapshot.trackExpiries]!).getUTCFullYear() >= 9999
+          ? 'LIFETIME ACCESS · No subscription renewal'
+          : 'ACTIVE · Valid until ' + new Date(snapshot.trackExpiries[item.trackLabel as keyof typeof snapshot.trackExpiries]!).toLocaleString()}
+      </div>
+    </div>)}</>
+}
 export default function AccountScreen({ children }: { children?: React.ReactNode }) {
   const isLayout = children !== undefined
   const navigate = useNavigate()
@@ -99,6 +112,8 @@ export default function AccountScreen({ children }: { children?: React.ReactNode
   const [accountTab, setAccountTab] = useState<'licenses' | 'payments' | 'delete'>(() => params.get('tab') === 'licenses' ? 'licenses' : params.get('tab') === 'delete' ? 'delete' : 'payments')
   useEffect(() => { setAccountTab(params.get('tab') === 'licenses' ? 'licenses' : params.get('tab') === 'delete' ? 'delete' : 'payments') }, [params])
   const [session, setSession] = useState<Session | null>(null)
+  const currentAccountIdRef = useRef<string | null>(null)
+  currentAccountIdRef.current = session?.user.id ?? null
   const { claims: manualClaims, error: manualClaimsError, reload: reloadManualClaims } = useManualCheckoutClaims(session?.user.id)
   const approvalRefreshRef = useRef('')
   const pendingManualCodes = pendingManualTracks(manualClaims)
@@ -113,6 +128,7 @@ export default function AccountScreen({ children }: { children?: React.ReactNode
   // A signed, current device license is meaningful even when network detection
   // says "online" and Supabase Auth is still waiting for a token refresh.
   const hasSavedOfflineAccess = !session && savedLicenseActive && Boolean(licenseOwnerId)
+  const hasMatchingSavedLicense = savedLicenseActive && Boolean(licenseOwnerId) && (!session || session.user.id === licenseOwnerId)
   const [offlineSnapshot, setOfflineSnapshot] = useState<CachedOfflineEntitlementSnapshot | null>(null)
   const [basket, setBasket] = useState<BasketItem[]>(() => {
     try {
@@ -157,20 +173,29 @@ export default function AccountScreen({ children }: { children?: React.ReactNode
   const keepSuccessBackdropRef = useRef(false)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [deleteConfirmation, setDeleteConfirmation] = useState('')
-  const [owned, setOwned] = useState<OwnedTrack[]>([])
-  const [inactiveLicenses, setInactiveLicenses] = useState<OwnedTrack[]>([])
+  const [licenseDisplay, setLicenseDisplay] = useState<{ userId: string; owned: OwnedTrack[]; inactiveLicenses: OwnedTrack[] } | null>(null)
+  const { owned, inactiveLicenses } = getAccountLicenseVisibleRows(session?.user.id ?? null, licenseDisplay)
+  const [licenseOverviewRead, setLicenseOverviewRead] = useState<{ userId: string; failed: boolean } | null>(null)
   const [renewalGraceUntil, setRenewalGraceUntil] = useState<string | null>(null)
   const [selectedTerms, setSelectedTerms] = useState<Record<PaidTrack, LicenseTerm>>(() => Object.fromEntries(PAID_PRODUCTS.map(item => [item.code, basket.find(entry => entry.code === item.code)?.term ?? 'year'])) as Record<PaidTrack, LicenseTerm>)
   const [selectedLifetime, setSelectedLifetime] = useState<Partial<Record<PaidTrack, boolean>>>({})
   const [expandedStorePerks, setExpandedStorePerks] = useState<PaidTrack | null>(null)
-  const [orders, setOrders] = useState<Order[]>([])
+  const [accountOrders, setAccountOrders] = useState<{ userId: string; rows: Order[] } | null>(null)
+  const orders = getAccountOrderRows(session?.user.id ?? null, accountOrders)
   const [pendingLifetimeOrders, setPendingLifetimeOrders] = useState<Array<{id: string; product_code: string}>>([])
   const [lifetimeRefreshRevision, setLifetimeRefreshRevision] = useState(0)
   const refreshCloudEntitlements = useLicenseStore(s => s.refreshCloudEntitlements)
   const entitlementExpiryRevision = useLicenseStore(s => s.entitlementExpiryRevision)
+  const licenseEmptyMode = getAccountLicenseEmptyMode({
+    accountUserId: session?.user.id ?? null,
+    overviewRead: licenseOverviewRead,
+    signedLicenseUserId: licenseOwnerId,
+    savedSnapshotUserId: offlineSnapshot?.userId ?? null,
+    savedLicenseActive
+  })
   useEffect(() => {
     let active = true
-    if (!hasSavedOfflineAccess || !licenseOwnerId) {
+    if (!hasMatchingSavedLicense || !licenseOwnerId) {
       setOfflineSnapshot(null)
       return
     }
@@ -180,7 +205,7 @@ export default function AccountScreen({ children }: { children?: React.ReactNode
       .then(snapshot => { if (active) setOfflineSnapshot(snapshot?.userId === licenseOwnerId ? snapshot : null) })
       .catch(() => { if (active) setOfflineSnapshot(null) })
     return () => { active = false }
-  }, [hasSavedOfflineAccess, licenseOwnerId, entitlementExpiryRevision])
+  }, [hasMatchingSavedLicense, licenseOwnerId, entitlementExpiryRevision])
   useEffect(() => {
     // Checkout owns cart persistence when this screen supplies only the profile layout.
     if (isLayout) return
@@ -389,11 +414,12 @@ export default function AccountScreen({ children }: { children?: React.ReactNode
   const refreshAccount = async (quiet = false, refreshEntitlements = false) => {
     if (isLayout) return
     const loadAccount = async () => {
-    if (!supabase || !session?.user.id) { setOwned([]); setInactiveLicenses([]); setOrders([]); setRenewalGraceUntil(null); return }
+    if (!supabase || !session?.user.id) { setLicenseDisplay(null); setAccountOrders(null); setRenewalGraceUntil(null); setLicenseOverviewRead(null); return }
+    const ownerId = session.user.id
     // Explicit Sync and verified payment refresh the signed grant FIRST. That
     // invalidates previously displayed rows before retrieving fresh details.
     if (refreshEntitlements) await refreshCloudEntitlements()
-    const ownerId = session.user.id
+    if (currentAccountIdRef.current !== ownerId) return
     const fetchedAt = Date.now()
     const cached = refreshEntitlements ? undefined : accountOverviewCache.get(ownerId)
     if (cached) {
@@ -406,10 +432,10 @@ export default function AccountScreen({ children }: { children?: React.ReactNode
         return Number.isFinite(expiry) && expiry > 0 && expiry <= now ? Math.max(latest, expiry) : latest
       }, 0)
       const graceUntil = latestExpired + 30 * 24 * 60 * 60 * 1000
-      setOwned(active)
-      setInactiveLicenses(inactive)
-      setOrders(cached.orders)
+      setLicenseDisplay({ userId: ownerId, owned: active, inactiveLicenses: inactive })
+      setAccountOrders({ userId: ownerId, rows: cached.orders })
       setRenewalGraceUntil(active.length === 0 && latestExpired > 0 && graceUntil > now ? new Date(graceUntil).toISOString() : null)
+      setLicenseOverviewRead({ userId: ownerId, failed: false })
       return
     }
     const orderColumns = 'id,product_code,license_term,amount_php,status,payment_reference,payment_method,customer_name,customer_company,customer_school,created_at,paid_at,checkout_batch_id'
@@ -429,6 +455,7 @@ export default function AccountScreen({ children }: { children?: React.ReactNode
         .order('created_at', { ascending: false })
         .limit(50),
     ])
+    if (currentAccountIdRef.current !== ownerId) return
 
     // The Google Play table is optional until its backend migration is released.
     // Ignore only PostgREST's exact missing-table/schema-cache response.
@@ -488,8 +515,8 @@ export default function AccountScreen({ children }: { children?: React.ReactNode
     }, 0)
     const graceUntil = latestExpiredAt + 30 * 24 * 60 * 60 * 1000
     setRenewalGraceUntil(activeLicenses.length === 0 && latestExpiredAt > 0 && graceUntil > now ? new Date(graceUntil).toISOString() : null)
-    setOwned(activeLicenses)
-    setInactiveLicenses(pastLicenses)
+    setLicenseDisplay({ userId: ownerId, owned: activeLicenses, inactiveLicenses: pastLicenses })
+    setLicenseOverviewRead({ userId: ownerId, failed: Boolean(entitlementError) })
     if (entitlementError) {
       setMessage('Unable to refresh account details. Please try again.')
     }
@@ -498,6 +525,7 @@ export default function AccountScreen({ children }: { children?: React.ReactNode
     const linkedOrderIds = [...new Set(entitlementRows.map(item => item.order_id).filter(Boolean))]
     if (linkedOrderIds.length > 0) {
       const { data, error } = await supabase.from('orders').select(orderColumns).in('id', linkedOrderIds)
+      if (currentAccountIdRef.current !== ownerId) return
       if (error) setMessage('Unable to refresh license transaction details. Please try again.')
       else linkedOrders = (data ?? []) as Order[]
     }
@@ -506,7 +534,7 @@ export default function AccountScreen({ children }: { children?: React.ReactNode
     const recentOrders = (orderResult.data ?? []) as Order[]
     const combinedOrders = [...recentOrders, ...linkedOrders.filter(linked => !recentOrders.some(recent => recent.id === linked.id))]
     combinedOrders.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-    setOrders(combinedOrders)
+    setAccountOrders({ userId: ownerId, rows: combinedOrders })
     if (!entitlementError && !orderResult.error) {
       accountOverviewCache.set(ownerId, { entitlementRows, orders: combinedOrders, fetchedAt })
     }
@@ -738,8 +766,9 @@ export default function AccountScreen({ children }: { children?: React.ReactNode
     window.setTimeout(() => {
       keepSuccessBackdropRef.current = false
       setSession(null)
-      setOwned([])
-      setOrders([])
+      setLicenseDisplay(null)
+      setLicenseOverviewRead(null)
+      setAccountOrders(null)
       setSignedOutSuccess(false)
       setDeletionSuccess(false)
       setSuccessClosing(false)
@@ -1012,19 +1041,7 @@ export default function AccountScreen({ children }: { children?: React.ReactNode
                 Your locally verified licenses are still active. You can use downloaded reviewer content without a Google connection.
                 Orders, profile changes and new purchases require online sign-in.
               </p>
-              {offlineSnapshot ? (
-                offlineSnapshot.isAdmin
-                  ? <p role="status">Administrator access · All reviewer tracks available offline.</p>
-                  : PAID_PRODUCTS.filter(item => offlineSnapshot.trackExpiries[item.trackLabel as keyof typeof offlineSnapshot.trackExpiries]).map(item =>
-                    <div key={item.code} style={{ padding: '.75rem 0', borderBottom: '1px solid var(--border)' }}>
-                      <strong>✓ {item.label}</strong>
-                      <div style={{ color: 'var(--text-muted)', fontSize: '.86rem', marginTop: '.25rem' }}>
-                        {new Date(offlineSnapshot.trackExpiries[item.trackLabel as keyof typeof offlineSnapshot.trackExpiries]!).getUTCFullYear() >= 9999
-                          ? 'LIFETIME ACCESS · No subscription renewal'
-                          : 'ACTIVE · Valid until ' + new Date(offlineSnapshot.trackExpiries[item.trackLabel as keyof typeof offlineSnapshot.trackExpiries]!).toLocaleString()}
-                      </div>
-                    </div>)
-              ) : <p role="status">Verifying saved license details on this device…</p>}
+              {offlineSnapshot ? <SavedOfflineLicenseRows snapshot={offlineSnapshot} /> : <p role="status">Verifying saved license details on this device…</p>}
               <p style={{ margin: '1rem 0 0', fontSize: '.82rem', color: 'var(--text-muted)' }}>
                 License expiry is enforced locally. Reconnect Google when online to update account details; no automatic license-sync traffic is required for offline study.
               </p>
@@ -1041,13 +1058,17 @@ export default function AccountScreen({ children }: { children?: React.ReactNode
             <div className="account-panel-title">
               <div><div style={{ color: 'var(--accent)', fontWeight: 900, fontSize: '.68rem', letterSpacing: '.12em' }}>YOUR LICENSES</div><h2 style={{ margin: '.2rem 0 0', fontSize: '1.25rem' }}>Active licenses</h2></div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '.5rem', flexWrap: 'wrap' }}>
-                <span style={{ borderRadius: 999, border: '1px solid var(--border)', padding: '.35rem .65rem', fontWeight: 850, fontSize: '.78rem' }}>{owned.length} active</span>
+                <span style={{ borderRadius: 999, border: '1px solid var(--border)', padding: '.35rem .65rem', fontWeight: 850, fontSize: '.78rem' }}>
+                  {licenseEmptyMode === 'checking' ? 'Checking…' : licenseEmptyMode === 'saved' || licenseEmptyMode === 'unavailable' ? 'Sync unavailable' : `${owned.length} active`}
+                </span>
                 <button type="button" className="btn btn-outline" style={{ padding: '.35rem .7rem', minHeight: 38, fontSize: '.78rem' }}
                   onClick={() => { reloadManualClaims(); void withPageLoading('Syncing licenses', () => refreshAccount(false, true)) }}>
                   Sync licenses
                 </button>
               </div>
             </div>
+            {owned.length > 0 && (licenseEmptyMode === 'saved' || licenseEmptyMode === 'unavailable') &&
+              <p role="status" style={{ color: 'var(--text-muted)' }}>Could not refresh your licenses. Showing previously loaded details; select Sync licenses when connected.</p>}
             {owned.length ? owned.map(item => {
               const transaction = orders.find(order => order.id === item.order_id)
               const expiry = licenseExpiryDetails(item.expires_at)
@@ -1088,7 +1109,15 @@ export default function AccountScreen({ children }: { children?: React.ReactNode
                   </> : <div style={{ color: 'var(--text-muted)' }}>Order reference: {item.order_id || 'Not recorded'}</div>}
                 </div>
               </div>
-            }) : <p style={{ color: 'var(--text-muted)' }}>No active licenses are linked to this account yet. Any previous licenses appear below.</p>}
+            }) : licenseEmptyMode === 'checking' ?
+              <p role="status" style={{ color: 'var(--text-muted)' }}>Checking your account licenses…</p>
+              : licenseEmptyMode === 'saved' && offlineSnapshot ? <div>
+                <p role="status" style={{ color: 'var(--text-muted)' }}>Could not refresh your licenses, but your verified offline access is still saved for this account. You can continue reviewing downloaded questions. Select Sync licenses when connected.</p>
+                <SavedOfflineLicenseRows snapshot={offlineSnapshot} />
+              </div>
+              : licenseEmptyMode === 'unavailable' ?
+                <p role="status" style={{ color: 'var(--text-muted)' }}>Unable to verify your licenses right now. This does not mean your subscription was removed. Reconnect and select Sync licenses to try again.</p>
+              : <p style={{ color: 'var(--text-muted)' }}>No active licenses are linked to this account yet. Any previous licenses appear below.</p>}
           </section>
           {inactiveLicenses.length > 0 && <section style={{ ...card, marginTop: '1rem' }}>
             <div className="account-panel-title">
