@@ -18,6 +18,7 @@ try {
   const first = page.getByText('Recovery vessel 1 question.', { exact: true })
   const second = page.getByText('Recovery vessel 2 question.', { exact: true })
   const noMastered = page.getByText('No mastered questions yet.', { exact: true })
+  const resume = page.getByRole('dialog', { name: 'Resume your practice session?' })
   const waitPressed = (pressed) => page.waitForFunction(
     expected => document.querySelector('button[aria-label="Mastered"]')?.getAttribute('aria-pressed') === expected,
     String(pressed)
@@ -84,12 +85,12 @@ try {
   }
   await page.reload()
   await page.waitForFunction(() => window.recoveryFixture?.settled())
+  await resume.getByRole('button', { name: 'NOT NOW' }).click()
   await openMastered()
   await page.getByText('recovery-fixture-1', { exact: true }).waitFor()
   await page.evaluate(() => window.recoveryFixture.switchUser(window.recoveryFixture.users.b))
   await noMastered.waitFor()
   await page.evaluate(id => window.recoveryFixture.switchUser(id), originalOwner)
-  const resume = page.getByRole('dialog', { name: 'Resume your practice session?' })
   await resume.getByRole('button', { name: 'RESUME SESSION' }).click()
   await second.waitFor()
   const resumed = await page.evaluate(() => {
@@ -102,6 +103,7 @@ try {
   await noMastered.waitFor()
   await page.reload()
   await page.waitForFunction(() => window.recoveryFixture?.settled())
+  await resume.getByRole('button', { name: 'NOT NOW' }).click()
   await openMastered()
   await noMastered.waitFor()
   console.log('PASS: mastery labels, offline toggle, session stability, scoped filtering and resume, local reload, device and account isolation, and persistent unmark')
