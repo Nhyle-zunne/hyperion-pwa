@@ -1033,9 +1033,12 @@ async function prepareLocalAccount(userId: string | null, epoch: number): Promis
       // Failure to preserve the old account must not destroy its live copy.
       await writeEncryptedPersistedValue(accountCacheKey(owner), JSON.stringify(pendingLocalRestore?.owner === owner ? pendingLocalRestore.snapshot : captureSnapshot()), owner)
       if (epoch !== authEpoch) return
+      // The previous account is safely cached. Detach its owner marker before
+      // clearing live stores so an interrupted switch cannot later recache
+      // an empty live snapshot over that account's valid encrypted backup.
+      localStorage.removeItem(OWNER_KEY)
       await clearLocalProgress()
       if (epoch !== authEpoch) return
-      localStorage.removeItem(OWNER_KEY)
     }
     if (!userId) {
       activeUserId = null

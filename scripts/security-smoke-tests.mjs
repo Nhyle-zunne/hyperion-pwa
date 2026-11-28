@@ -904,6 +904,13 @@ assert.ok(encryptedPersistStorage.includes('createSerialAsyncQueue') && encrypte
 assert.ok(progressSyncSource.includes("storage['hyperion-bookmarks'] = JSON.stringify") && progressSyncSource.includes("storage['hyperion-vault'] = JSON.stringify"), 'Cloud progress snapshots include live bookmarks and mistakes from encrypted IndexedDB-backed stores');
 assert.ok(progressSyncSource.includes('await writeEncryptedPersistedValue(key, value, ownerId)') && progressSyncSource.includes('await removeEncryptedPersistedValue(key)'), 'Cloud restore writes bookmarks and mistakes back to encrypted IndexedDB before rehydrating stores');
 assert.ok(progressSyncSource.includes('await writeEncryptedPersistedValue(accountCacheKey(owner)') && !progressSyncSource.includes('localStorage.setItem(accountCacheKey(') && progressSyncSource.includes('await readEncryptedPersistedValue(accountCacheKey(userId))'), 'Account-switch recovery caches are encrypted rather than stored as question text in localStorage');
+const accountSwitchStart = progressSyncSource.indexOf('if (owner && owner !== userId) {');
+const accountSwitchCode = progressSyncSource.slice(accountSwitchStart, progressSyncSource.indexOf('if (!userId)', accountSwitchStart));
+const savePreviousAccount = accountSwitchCode.indexOf('await writeEncryptedPersistedValue(accountCacheKey(owner)');
+const detachPreviousOwner = accountSwitchCode.indexOf('localStorage.removeItem(OWNER_KEY)');
+const clearPreviousLiveState = accountSwitchCode.indexOf('await clearLocalProgress()');
+assert.ok(savePreviousAccount >= 0 && savePreviousAccount < detachPreviousOwner && detachPreviousOwner < clearPreviousLiveState,
+  'Account switching must persist the encrypted backup and detach its owner before clearing live data, even if auth changes during an await');
 assert.ok(progressSyncSource.includes('migrateLegacyProgressCaches') && progressSyncSource.includes("key.startsWith('hyperion-progress-cache:')"), 'Legacy plaintext account progress caches are migrated into encrypted storage');
 assert.ok(encryptedPersistStorage.includes('export function readEncryptedPersistedValue') && encryptedPersistStorage.includes('export function writeEncryptedPersistedValue'), 'Encrypted storage exposes a shared bridge for cloud progress restoration');
 
