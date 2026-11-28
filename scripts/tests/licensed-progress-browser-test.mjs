@@ -44,7 +44,7 @@ try{
  assert.equal(await page.evaluate(()=>window.syncFixture.history().savedSessions.some(x=>x.id==='cloud-resume')),false,'Old cloud resumable sessions are not restored')
  await page.evaluate(()=>window.syncFixture.addBookmark())
  await page.clock.fastForward(1000);await page.waitForFunction(()=>window.syncFixture.calls.some(x=>x.action==='write'))
- assert.deepEqual(await page.evaluate(()=>Object.keys(JSON.parse(localStorage.getItem('fixture-cloud:'+window.syncFixture.users.a)).data.storage).sort()),['hyperion-bookmarks','hyperion-progress-deletions'],'Only bookmarks and bookmark deletion markers leave the browser')
+ assert.deepEqual(await page.evaluate(()=>Object.keys(JSON.parse(localStorage.getItem('fixture-cloud:'+window.syncFixture.users.a)).data.storage).sort()),['hyperion-bookmarks','hyperion-mastered','hyperion-progress-deletions'],'Only compact bookmarks, mastered marks, and bookmark deletion markers leave the browser')
  const paidCalls=await page.evaluate(()=>window.syncFixture.calls.length)
  await page.evaluate(()=>{window.syncFixture.license(false);window.syncFixture.study('expired-local');const key='fixture-cloud:'+window.syncFixture.users.a;const cloud=JSON.parse(localStorage.getItem(key));cloud.data.storage['hyperion-history']=JSON.stringify({version:0,state:{entries:[{id:'should-stay-cloud-only',mode:'PRACTICE',track:'DECK_OIC_NW',finishedAt:Date.now()}],savedSessions:[]}});cloud.updated_at=new Date().toISOString();localStorage.setItem(key,JSON.stringify(cloud));window.dispatchEvent(new Event('online'))})
  await page.clock.fastForward(901000);await page.waitForTimeout(200)

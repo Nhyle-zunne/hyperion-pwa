@@ -177,7 +177,7 @@ function javaShuffle<T>(values: T[], seed: number): T[] {
   for (let i = list.length; i > 1; i--) { const j = rng.nextInt(i); [list[i - 1], list[j]] = [list[j], list[i - 1]]; }
   return list;
 }
-function sampleFreeCsv(path: string, text: string) {
+function freeCsvSample(path: string, text: string): { text: string; sourceOrdinals?: number[] } {
   const format = path.startsWith("gmdss/") ? "gmdss" : "standard";
   const rows = parseCsv(text);
   if (format === "gmdss") {
@@ -197,11 +197,11 @@ function sampleFreeCsv(path: string, text: string) {
       }
       const match = path.match(/gmdss\/c(1|2)_part(\d+)\.csv\.enc$/);
       const max = match ? (match[1] === "1" ? 90 : 65) : 90;
-      return serializeCsv(chunks.slice(0, max));
+      return { text: serializeCsv(chunks.slice(0, max)) };
     }
     const match = path.match(/gmdss\/c(1|2)_part(\d+)\.csv\.enc$/);
     const max = match ? (match[1] === "1" ? 90 : 65) : 90;
-    return serializeCsv([...outputHeader, ...valid.slice(0, max)]);
+    return { text: serializeCsv([...outputHeader, ...valid.slice(0, max)]) };
   }
   const hi = headerIndex(rows, "standard");
   const header = rows.slice(0, hi + 1);
@@ -212,12 +212,16 @@ function sampleFreeCsv(path: string, text: string) {
     if (match) {
       const comp = match[1], quota = quotas[comp] ?? 1;
       const keepOrder = ["17","13","9","10","7"].includes(comp);
-      const sampled = keepOrder ? valid.slice(0, quota) : javaShuffle(valid, 2065 + Number(comp) * 31).slice(0, quota);
-      return serializeCsv([...header, ...sampled]);
+      if (keepOrder) return { text: serializeCsv([...header, ...valid.slice(0, quota)]) };
+      const indices = javaShuffle(valid.map((_, index) => index), 2065 + Number(comp) * 31).slice(0, quota);
+      return { text: serializeCsv([...header, ...indices.map(index => valid[index])]), sourceOrdinals: indices.map(index => index + 1) };
     }
   }
   const sampleCount = Math.max(1, Math.round(valid.length * 0.4));
-  return serializeCsv([...header, ...valid.slice(0, sampleCount)]);
+  return { text: serializeCsv([...header, ...valid.slice(0, sampleCount)]) };
+}
+function sampleFreeCsv(path: string, text: string) {
+  return freeCsvSample(path, text).text;
 }
 function trackForPath(path: string) {
   if (path.startsWith("deck/")) return "DECK_OIC_NW";
@@ -581,7 +585,7 @@ function parseProtectedImageRefs(raw: string): Array<{ sha256: string; mime: str
   }
   return result;
 }
-function toSearchQuestions(path: string, text: string): Record<string, unknown>[] {
+function toSearchQuestions(path: string, text: string, canonical?: { sourceOrdinals?: number[] }): Record<string, unknown>[] {
   const info = sourceInfo(path);
   if (!info) return [];
   const rows = parseCsv(text);
@@ -590,7 +594,9 @@ function toSearchQuestions(path: string, text: string): Record<string, unknown>[
   const mediaColumn = (rows[header] || []).findIndex(cell => cell.trim().toUpperCase() === "HYPERION_MEDIA");
   const media = (row: string[]) => mediaColumn < 0 ? [] : parseProtectedImageRefs(row[mediaColumn] || "");
   const retired = (row: string[]) => statusColumn >= 0 && (row[statusColumn] || "").trim().toUpperCase() === "RETIRED";
-  const records: { q: string; options: string[]; explanation: string; answer: string; isRetired: boolean; imageAttachments: ReturnType<typeof parseProtectedImageRefs> }[] = [];
+  // These Android repositories keep the CSV number as the stable question identity.
+  const usesSourceNumber = isStrictStandardTrack(path) || /^deck\/oic_nw_c(7|9|10|11|12|13|17)\.csv\.enc$/.test(path);
+  const records: { q: string; sourceNumber?: number; options: string[]; explanation: string; answer: string; isRetired: boolean; imageAttachments: ReturnType<typeof parseProtectedImageRefs> }[] = [];
   if (info.format === "gmdss") {
     for (const row of validGmdssRows(text)) {
       records.push({ q: (row[0] || "").trim(), options: row.slice(2,8).map(x => (x || "").trim()).filter(Boolean), explanation: (row[8] || "").trim(), answer: (row[9] || "").trim(), isRetired: retired(row), imageAttachments: media(row) });
@@ -599,11 +605,12 @@ function toSearchQuestions(path: string, text: string): Record<string, unknown>[
     for (const row of validStandardRows(rows, path)) {
       const rawOptions = row.slice(2, 6).map(value => (value || "").trim());
       const options = isStrictStandardTrack(path) ? rawOptions : rawOptions.filter(Boolean);
-      records.push({ q: row[1].trim(), options, explanation: (row[7] || "").trim(), answer: row[6].trim(), isRetired: retired(row), imageAttachments: media(row) });
+      records.push({ q: row[1].trim(), sourceNumber: usesSourceNumber ? Number(row[0].trim()) : undefined, options, explanation: (row[7] || "").trim(), answer: row[6].trim(), isRetired: retired(row), imageAttachments: media(row) });
     }
   }
   return records.map((record, i) => ({
     id: `${info.idPrefix}-${String(i + 1).padStart(3, "0")}`,
+    ...(canonical ? { canonicalQuestionId: `${info.idPrefix}-${String(record.sourceNumber ?? canonical.sourceOrdinals?.[i] ?? i + 1).padStart(3, "0")}` } : {}),
     track: info.track,
     functionId: info.functionId,
     competenceId: info.competenceId,
@@ -616,6 +623,10 @@ function toSearchQuestions(path: string, text: string): Record<string, unknown>[
     ...(record.isRetired ? { isRetired: true } : {}),
     difficulty: difficulty(i + 1)
   }));
+}
+function questionsForDelivery(path: string, text: string, freeOnly: boolean, includeCanonicalIds: boolean) {
+  const content = freeOnly ? freeCsvSample(path, text) : { text };
+  return toSearchQuestions(path, content.text, includeCanonicalIds ? content : undefined);
 }
 async function authorizeTrack(admin: any, user: any, isAdmin: boolean, track: string): Promise<boolean> {
   if (!user) return canAccessPaidTrack({ userId: null, isAdmin, entitlement: null, track });
@@ -829,7 +840,7 @@ Deno.serve(async (req: Request) => {
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!supabaseUrl || !anonKey || !serviceKey) return json(req, { error: "Question service is not configured." }, 503);
   const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
-  let body: { action?: string; path?: string; csvText?: string; uploadFormat?: string; encryptedBase64?: string; track?: string; competenceId?: string; part?: number; query?: string; offset?: number; limit?: number; randomSample?: boolean; freeOnly?: boolean; bankRevision?: string; deliveryRoot?: string; questionIds?: unknown; fingerprints?: unknown; items?: unknown; paths?: unknown };
+  let body: { action?: string; path?: string; csvText?: string; uploadFormat?: string; encryptedBase64?: string; track?: string; competenceId?: string; part?: number; query?: string; offset?: number; limit?: number; randomSample?: boolean; freeOnly?: boolean; includeCanonicalIds?: boolean; bankRevision?: string; deliveryRoot?: string; questionIds?: unknown; fingerprints?: unknown; items?: unknown; paths?: unknown };
   try { body = await req.json(); } catch { return json(req, { error: "Invalid request body." }, 400); }
   let user: any = null, isAdmin = false;
   const authHeader = req.headers.get("Authorization");
@@ -1280,9 +1291,8 @@ Deno.serve(async (req: Request) => {
       }).sort((left, right) => (sourceInfo(left)?.part ?? 0) - (sourceInfo(right)?.part ?? 0));
       const allQuestions: Record<string, unknown>[] = [];
       for (const assetPath of paths) {
-        let text = await privateText(admin, assetPath);
-        if (freeOnly) text = sampleFreeCsv(assetPath, text);
-        allQuestions.push(...toSearchQuestions(assetPath, text));
+        const text = await privateText(admin, assetPath);
+        allQuestions.push(...questionsForDelivery(assetPath, text, freeOnly, body.includeCanonicalIds === true));
       }
       if (randomSample) {
         for (let i = allQuestions.length - 1; i > 0; i--) {

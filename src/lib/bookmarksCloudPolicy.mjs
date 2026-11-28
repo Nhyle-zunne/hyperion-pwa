@@ -1,7 +1,8 @@
-export const BOOKMARKS_CLOUD_POLICY = 'bookmarks-only-v1'
+export const BOOKMARKS_CLOUD_POLICY = 'bookmarks-mastery-v1'
 
 const BOOKMARKS_KEY = 'hyperion-bookmarks'
 const DELETIONS_KEY = 'hyperion-progress-deletions'
+const MASTERY_KEY = 'hyperion-mastered'
 
 function bookmarkDeletionLedger(raw) {
   if (typeof raw !== 'string') return null
@@ -26,9 +27,20 @@ export function projectBookmarkSnapshot(snapshot) {
     activeSession: null,
     storage: {
       [BOOKMARKS_KEY]: storage[BOOKMARKS_KEY] ?? null,
-      [DELETIONS_KEY]: bookmarkDeletionLedger(storage[DELETIONS_KEY])
+      [DELETIONS_KEY]: bookmarkDeletionLedger(storage[DELETIONS_KEY]),
+      [MASTERY_KEY]: storage[MASTERY_KEY] ?? null
     }
   }
+}
+
+// The legacy bookmark-merging routine only understands its historical storage
+// keys; restore the local mastery sidecar after it has merged bookmark rows.
+export function projectBookmarkUploadWithMastery(local, mergedBookmarks, remote = null) {
+  const upload = projectBookmarkSnapshot(mergedBookmarks)
+  // If local mastery exceeds cloud capacity, keep the last verified remote
+  // snapshot intact without creating a spurious server-side revision.
+  upload.storage[MASTERY_KEY] = local?.storage?.[MASTERY_KEY] ?? remote?.storage?.[MASTERY_KEY] ?? null
+  return upload
 }
 
 // Cloud data overlays only the two bookmark fields; the caller's existing

@@ -17,7 +17,9 @@ import { supabase, supabaseUrl, supabaseAnonKey } from './supabase'
 import { invokeCompressedProgressWrite } from './progressUploadTransport'
 import { recoverSavedCollections, readEncryptedPersistedValue, removeEncryptedPersistedValue, writeEncryptedPersistedValue } from './encryptedPersistStorage'
 import { filterProgressCollection, mergeProgressDeletionLedgers } from './progressDeletionLedger'
-import { BOOKMARKS_CLOUD_POLICY, overlayCloudBookmarks, projectBookmarkSnapshot } from './bookmarksCloudPolicy.mjs'
+import { BOOKMARKS_CLOUD_POLICY, overlayCloudBookmarks, projectBookmarkSnapshot, projectBookmarkUploadWithMastery } from './bookmarksCloudPolicy.mjs'
+import { isMasteryCloudCapacityError } from './masteryCloudPolicy.mjs'
+import { exportCloudQuestionMastery, mergeCloudQuestionMastery, reconcileLegacyPaidMastery, useQuestionMasteryStore } from '../stores/questionMasteryStore'
 
 const OWNER_KEY = 'hyperion-progress-owner'
 const LOCAL_DIRTY_KEY = 'hyperion-progress-unclaimed-dirty'
@@ -64,7 +66,7 @@ export interface LearningProgressSnapshot {
   savedAt: number
   activeSessionChangedAt: number
   changedSections: ProgressSection[]
-  storage: Record<ProgressStorageKey, string | null>
+  storage: Record<ProgressStorageKey, string | null> & { 'hyperion-mastered'?: string | null }
   activeSession: ActiveSessionSnapshot | null
 }
 
@@ -100,6 +102,42 @@ const MIN_UPLOAD_INTERVAL_MS = 300_000
 let uploadQueued = false
 let unsubscribeStores: (() => void)[] = []
 let authSubscription: { unsubscribe: () => void } | null = null
+let legacyReconcileTimer: ReturnType<typeof setTimeout> | null = null
+let legacyReconcileInFlight = false
+let lastLegacyReconcile: { owner: string; signature: string } | null = null
+let legacyReconcileRetryAt = 0
+let legacyReconcileFailures = 0
+
+function scheduleLegacyMasteryReconcile(owner: string) {
+  if (legacyReconcileTimer) clearTimeout(legacyReconcileTimer)
+  legacyReconcileTimer = setTimeout(() => {
+    legacyReconcileTimer = null
+    if (legacyReconcileInFlight || !started || !cloudReady || activeUserId !== owner ||
+        !canSyncCloudProgress(owner) || navigator.onLine === false) return
+    const state = useQuestionMasteryStore.getState()
+    if (!state.ready || state.owner !== owner) return
+    const signature = Object.values(state.records)
+      .filter(mark => mark.question_id.startsWith('local:paid:'))
+      .map(mark => `${mark.track_id}:${mark.question_id}:${mark.mastered}:${mark.changed_at_ms}`)
+      .sort().join('|')
+    if (!signature || (lastLegacyReconcile?.owner === owner && lastLegacyReconcile.signature === signature)) return
+    lastLegacyReconcile = { owner, signature }
+    legacyReconcileInFlight = true
+    void reconcileLegacyPaidMastery(owner).then(() => {
+      legacyReconcileRetryAt = 0
+      legacyReconcileFailures = 0
+    }).catch(() => {
+      // Retain local marks and retry after a bounded pause while still online.
+      // A transient network error must not suppress this legacy batch forever.
+      lastLegacyReconcile = null
+      legacyReconcileFailures = Math.min(legacyReconcileFailures + 1, 6)
+      legacyReconcileRetryAt = Date.now() + Math.min(1_800_000, 60_000 * 2 ** (legacyReconcileFailures - 1))
+    }).finally(() => {
+      legacyReconcileInFlight = false
+      if (activeUserId === owner) scheduleLegacyMasteryReconcile(owner)
+    })
+  }, Math.max(1200, legacyReconcileRetryAt - Date.now()))
+}
 
 const dirtyKey = (userId: string) => DIRTY_PREFIX + userId
 
@@ -219,6 +257,28 @@ async function rememberCloudSavedSessions(userId: string, snapshot: LearningProg
 
 function progressSignature(snapshot: LearningProgressSnapshot): string {
   return JSON.stringify(projectBookmarkSnapshot(snapshot).storage)
+}
+
+// A large local mastery history must not prevent bookmarks from reaching cloud.
+// Null preserves the previous cloud mastery value in the server's update trigger.
+async function withCloudMastery(userId: string, snapshot: LearningProgressSnapshot): Promise<LearningProgressSnapshot> {
+  let mastered: string | null
+  try {
+    mastered = await exportCloudQuestionMastery(userId)
+  } catch (error) {
+    if (!isMasteryCloudCapacityError(error)) throw error
+    mastered = null
+  }
+  return { ...snapshot, storage: { ...snapshot.storage, 'hyperion-mastered': mastered } } as LearningProgressSnapshot
+}
+
+async function mergeCloudMasteryWithoutBlockingBookmarks(userId: string, raw: string | null | undefined): Promise<void> {
+  try {
+    await mergeCloudQuestionMastery(userId, raw)
+  } catch (error) {
+    // The merge already saved its timestamped marks locally before serialization.
+    if (!isMasteryCloudCapacityError(error)) throw error
+  }
 }
 
 let lastUploadedUserId: string | null = null
@@ -806,10 +866,9 @@ async function uploadSnapshot(): Promise<void> {
   const isCurrent = () => activeUserId === userId && currentGeneration === generation && canSyncCloudProgress(userId) && (authIdentity === undefined || authIdentity === userId)
   const key = dirtyKey(userId)
   const dirtyAtStart = (() => { try { return localStorage.getItem(key) } catch { return null } })()
-  const snapshot = captureSnapshot()
-  const snapshotSignature = progressSignature(snapshot)
-
   try {
+    const snapshot = await withCloudMastery(userId, captureSnapshot())
+    const snapshotSignature = progressSignature(snapshot)
     const signatureHash = await hashProgressSignature(snapshotSignature)
     if (!isCurrent()) return
     const sharedSignature = (() => {
@@ -824,7 +883,7 @@ async function uploadSnapshot(): Promise<void> {
     ) {
       lastUploadedUserId = userId
       lastUploadedSignature = snapshotSignature
-      const stillUnchanged = progressSignature(captureSnapshot()) === snapshotSignature
+      const stillUnchanged = progressSignature(await withCloudMastery(userId, captureSnapshot())) === snapshotSignature
       if (stillUnchanged && !uploadQueued) {
         try {
           if (localStorage.getItem(key) === dirtyAtStart) {
@@ -862,9 +921,12 @@ async function uploadSnapshot(): Promise<void> {
     let saved = false
 
     for (let attempt = 0; attempt < 3; attempt++) {
-      const snapshotToUpload = projectBookmarkSnapshot(latestSnapshot
-        ? mergeCloudBookmarks(snapshot, latestSnapshot)
-        : snapshot)
+      if (latestSnapshot) await mergeCloudMasteryWithoutBlockingBookmarks(userId, latestSnapshot.storage?.['hyperion-mastered'])
+      if (!isCurrent()) return
+      const latestLocal = await withCloudMastery(userId, captureSnapshot())
+      const snapshotToUpload = projectBookmarkUploadWithMastery(latestLocal, latestSnapshot
+        ? mergeCloudBookmarks(latestLocal, latestSnapshot)
+        : latestLocal, latestSnapshot)
       if (!isCurrent()) return
       const { data: writeResult, error: writeError } = await invokeCompressedProgressWrite({
         action: 'write',
@@ -1188,6 +1250,10 @@ async function initializeUserInternal(userId: string, force: boolean, epoch: num
     if (remoteSnapshot) await rememberCloudSavedSessions(userId, remoteSnapshot)
     if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
     await applySnapshot(snapshotToApply, userId, generation, () => canSyncCloudProgress(userId))
+    if (remoteSnapshot) await mergeCloudMasteryWithoutBlockingBookmarks(userId, remoteSnapshot.storage?.['hyperion-mastered'])
+    if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
+    const localCloudSnapshot = await withCloudMastery(userId, snapshotToApply)
+    if (remoteSnapshot) shouldUpload = shouldUpload || progressSignature(localCloudSnapshot) !== progressSignature(remoteSnapshot)
   } catch (error) {
     if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
     // Keep this device usable, but never silently mark failed encrypted restoration
@@ -1214,7 +1280,7 @@ async function initializeUserInternal(userId: string, force: boolean, epoch: num
   if (!shouldUpload) {
     cloudSnapshot = remoteSnapshot
     lastUploadedUserId = userId
-    lastUploadedSignature = progressSignature(captureSnapshot())
+    lastUploadedSignature = progressSignature(await withCloudMastery(userId, captureSnapshot()))
     try {
       localStorage.setItem(
         persistedSignatureKey(userId),
@@ -1225,6 +1291,7 @@ async function initializeUserInternal(userId: string, force: boolean, epoch: num
   if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
   cloudReady = true
   requestPolicy.succeeded(userId)
+  scheduleLegacyMasteryReconcile(userId)
   void syncCurrentSessionArchives(userId)
   if (shouldUpload) {
     try {
@@ -1308,6 +1375,8 @@ export function startLearningProgressSync(): () => void {
   const cancelCloudWork = () => {
     cloudReady = false
     uploadQueued = false
+    if (legacyReconcileTimer) clearTimeout(legacyReconcileTimer)
+    legacyReconcileTimer = null
     for (const timer of [uploadTimer, retryTimer, archiveTimer]) if (timer) clearTimeout(timer)
     uploadTimer = retryTimer = archiveTimer = null
     pendingArchiveIds.clear()
@@ -1323,6 +1392,9 @@ export function startLearningProgressSync(): () => void {
   })
 
   const onOnline = () => {
+    lastLegacyReconcile = null
+    legacyReconcileRetryAt = 0
+    legacyReconcileFailures = 0
     // A cached offline lease cannot establish that a subscription was not revoked
     // while disconnected. Current signed verification precedes all cloud progress.
     useLicenseStore.setState({ cloudSyncVerified: false })
@@ -1338,6 +1410,18 @@ export function startLearningProgressSync(): () => void {
   const handleSavedPracticeChange = () => noteLocalChange('practice')
   window.addEventListener('hyperion:progress-local-change', handleMockPlanChange)
   window.addEventListener('hyperion:practice-progress-saved', handleSavedPracticeChange)
+  const handleMasteryChange = (event: Event) => {
+    if ((event as CustomEvent<{ owner?: string }>).detail?.owner === activeUserId) {
+      noteLocalChange('other')
+      if (activeUserId) scheduleLegacyMasteryReconcile(activeUserId)
+    }
+  }
+  window.addEventListener('hyperion:mastery-local-change', handleMasteryChange)
+  const unsubscribeMastery = useQuestionMasteryStore.subscribe((state, previous) => {
+    if (state.ready && (!previous.ready || state.owner !== previous.owner) && state.owner && state.owner === activeUserId) {
+      scheduleLegacyMasteryReconcile(state.owner)
+    }
+  })
   const flushPendingArchiveSync = () => {
     if (archiveTimer) { clearTimeout(archiveTimer); archiveTimer = null }
     const userId = activeUserId
@@ -1440,6 +1524,9 @@ export function startLearningProgressSync(): () => void {
     if (uploadTimer) clearTimeout(uploadTimer)
     if (retryTimer) clearTimeout(retryTimer)
     if (archiveTimer) clearTimeout(archiveTimer)
+    if (legacyReconcileTimer) clearTimeout(legacyReconcileTimer)
+    legacyReconcileTimer = null
+    lastLegacyReconcile = null
     if (localCacheTimer) clearTimeout(localCacheTimer)
     localCacheTimer = null
     uploadTimer = retryTimer = archiveTimer = null
@@ -1453,12 +1540,14 @@ export function startLearningProgressSync(): () => void {
     lastUploadAt = 0
     window.removeEventListener('online', onOnline)
     window.removeEventListener('hyperion:progress-local-change', handleMockPlanChange)
+    window.removeEventListener('hyperion:mastery-local-change', handleMasteryChange)
     window.removeEventListener('hyperion:practice-progress-saved', handleSavedPracticeChange)
     window.removeEventListener('hyperion:session-archive-saved', handleArchiveSaved)
     document.removeEventListener('visibilitychange', onArchiveVisibilityChange)
     window.removeEventListener('pagehide', flushPendingOnHide)
     authSubscription?.unsubscribe()
     authSubscription = null
+    unsubscribeMastery()
     unsubscribeStores.forEach((unsubscribe) => unsubscribe())
     unsubscribeStores = []
   }

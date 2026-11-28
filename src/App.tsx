@@ -5,6 +5,7 @@ import AccountTrackCategoryPrompt from './components/AccountTrackCategoryPrompt'
 import { savedQuestionsReturnPath } from './lib/savedQuestionSets'
 import type { Question } from './types/question'
 import QuestionBookmarkButton from './components/QuestionBookmarkButton'
+import QuestionMasteryButton from './components/QuestionMasteryButton'
 import KeywordHighlightSetting from './components/KeywordHighlightSetting'
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useLicenseStore } from './stores/licenseStore'
@@ -28,6 +29,7 @@ import {
 } from './lib/practiceAutomations'
 import { supabase } from './lib/supabase'
 import { startLearningProgressSync } from './lib/progressSync'
+import { observeLocalQuestionMastery } from './stores/questionMasteryStore'
 import { sessionRunnerPath } from './lib/sessionRunnerRoute'
 import { useStudyTimeStore } from './stores/studyTimeStore'
 import { withPageLoading } from './lib/pageLoading'
@@ -64,6 +66,7 @@ const MockExamRunner = lazy(() => import('./screens/MockExamScreen').then((modul
 const HistoryScreen = lazy(() => import('./screens/HistoryScreen'))
 const FlashcardsScreen = lazy(() => import('./screens/FlashcardsScreen'))
 const BookmarksScreen = lazy(() => import('./screens/BookmarksScreen'))
+const MasteredQuestionsScreen = lazy(() => import('./screens/MasteredQuestionsScreen'))
 const VaultScreen = lazy(() => import('./screens/VaultScreen'))
 const SearchScreen = lazy(() => import('./screens/SearchScreen'))
 const StudyTimeScreen = lazy(() => import('./screens/StudyTimeScreen'))
@@ -265,6 +268,7 @@ export default function App() {
   }, [refreshCloudEntitlements])
 
   useEffect(() => startLearningProgressSync(), [])
+  useEffect(() => observeLocalQuestionMastery(), [])
 
   useEffect(() => {
     const updateConnectionState = () => setIsOnline(navigator.onLine)
@@ -478,6 +482,8 @@ export default function App() {
   const isRestoringPinnedRunner = !!requestedRunnerSessionId && activeSessionId !== requestedRunnerSessionId
   const isQuestionRunner = isPracticeQuiz || isMockRunner
   const currentMode = usePracticeStore((s) => s.mode)
+  const showPracticeMastery = isPracticeQuiz && currentMode === 'PRACTICE' && !sessionSource &&
+    !sessionFinished && !sessionLoading && !isRestoringPinnedRunner
   const isQuickScanViewer = location.pathname === '/quick-scan/view'
   const isFlashcards = location.pathname === '/flashcards'
   const quickScanKeys: Record<string, string> = { oic_nw: 'DECK_OIC_NW', gmdss: 'GMDSS_GOC', engine_ew: 'ENGINE_OIC_EW', deck_mgt: 'DECK_MGT', engine_mgt: 'ENGINE_MGT' }
@@ -589,8 +595,8 @@ export default function App() {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: 12,
-            padding: '0.7rem 1rem',
+            gap: showPracticeMastery ? 6 : 12,
+            padding: showPracticeMastery ? '0.6rem 0.55rem' : '0.7rem 1rem',
             paddingTop: 'calc(0.7rem + env(safe-area-inset-top))',
             background: 'var(--bg-card)',
             borderBottom: '1px solid var(--border)',
@@ -620,8 +626,9 @@ export default function App() {
           <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', fontWeight: 700 }}>
             {isQuickScanViewer ? 'QUICK SCAN' : isMockRunner ? 'MOCK EXAM' : 'PRACTICE'}
           </span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, position: 'relative' }}>
-            {!isMockRunner && <QuestionBookmarkButton question={isQuickScanViewer ? quickScanQuestion ?? undefined : q} paidAtSave={isQuickScanViewer || !isFreeSession} />}
+          <div style={{ display: 'flex', alignItems: 'center', gap: showPracticeMastery ? 4 : 10, position: 'relative' }}>
+            {!isMockRunner && <QuestionBookmarkButton question={isQuickScanViewer ? quickScanQuestion ?? undefined : isRestoringPinnedRunner ? undefined : q} paidAtSave={isQuickScanViewer || !isFreeSession} showLabel={showPracticeMastery} />}
+            {showPracticeMastery && q && <QuestionMasteryButton question={q} free={isFreeSession} />}
             <button
               type="button"
               onClick={() => setSettingsOpen(v => !v)}
@@ -710,6 +717,7 @@ export default function App() {
           <Route path="/history" element={<HistoryScreen />} />
           <Route path="/flashcards" element={showQuestionAccessCheck ? <div role="status" className="screen">Checking track license…</div> : <FlashcardsScreen />} />
           <Route path="/bookmarks" element={<BookmarksScreen />} />
+          <Route path="/mastered" element={<MasteredQuestionsScreen />} />
           <Route path="/vault" element={showTrackAccessCheck ? <div role="status" className="screen">Checking track license…</div> : <VaultScreen />} />
           <Route path="/search" element={showTrackAccessCheck ? <div role="status" className="screen">Checking track license…</div> : <SearchScreen />} />
           <Route path="/studytime" element={<StudyTimeScreen />} />

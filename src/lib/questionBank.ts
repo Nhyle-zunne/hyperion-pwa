@@ -24,7 +24,10 @@ import { activeToPublishedC10Position, requiresC10ActivePositionMapping, selectA
 
 /** Bulk question bytes come from the GitHub-backed Worker; account data stays in Supabase. */
 async function invokeQuestionBank(options: { body: Record<string, unknown> }) {
-  return invokeBankTransport(options, supabase, supabaseAnonKey,
+  const request = options.body.action === 'questions'
+    ? { body: { ...options.body, includeCanonicalIds: true } }
+    : options
+  return invokeBankTransport(request, supabase, supabaseAnonKey,
     import.meta.env.PROD && import.meta.env.VITE_QUESTION_BANK_DELIVERY === 'github')
 }
 
@@ -653,6 +656,25 @@ async function loadQuestionsByCompetenceInternal(
   return result
 }
 
+/** Resolve canonical IDs for pre-mastery offline packs without replacing their local copy.
+ * Failed protected delivery must not fall back to unverified cached mappings.
+ */
+export async function fetchCanonicalMasteryPage(
+  track: TrackId, competenceId: string, part: number | undefined, offset: number, limit: number
+): Promise<Question[]> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return []
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200) return []
+  const { data, error } = await invokeQuestionBank({
+    body: { action: 'questions', track, competenceId, part, freeOnly: false, offset, limit }
+  })
+  if (error) throw error
+  if (!Array.isArray(data?.questions)) throw new Error('Canonical question lookup failed.')
+  return (data.questions as Question[]).filter(question =>
+    question.track === track && question.competenceId === competenceId &&
+    typeof question.canonicalQuestionId === 'string' && question.canonicalQuestionId.length > 0
+  )
+}
+
 export async function getQuestionsByCompetence(
   track: TrackId,
   competenceId: string,
@@ -1146,7 +1168,7 @@ function describeChangedCompetences(paths: string[]): string[] {
 }
 
 async function hashQuestionListForVersion(questions: Question[]): Promise<string> {
-  const bytes = new TextEncoder().encode(JSON.stringify(questions))
+  const bytes = new TextEncoder().encode(JSON.stringify(questions.map(({ canonicalQuestionId: _masteryId, ...question }) => question)))
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
   return Array.from(digest, value => value.toString(16).padStart(2, '0')).join('')
 }

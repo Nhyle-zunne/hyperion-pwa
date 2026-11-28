@@ -11,6 +11,8 @@ export type Difficulty = 'EASY' | 'MODERATE' | 'DIFFICULT';
 
 export interface Question {
   id: string;
+  /** Shared mastery identity supplied by the question bank. Session IDs remain unchanged. */
+  canonicalQuestionId?: string;
   track: TrackId;
   functionId: string;
   competenceId: string;

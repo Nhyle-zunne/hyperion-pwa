@@ -304,7 +304,7 @@ assert.ok(termsScreen.includes('3.1 Google Play subscriptions (Android)') && ter
 assert.ok(termsScreen.includes('recognize eligible active entitlements from either source') && termsScreen.includes('do not automatically renew'), 'Terms explain account-based license linking and fixed-term website non-renewal');
 assert.ok(termsScreen.includes('play.google.com/store/account/subscriptions') && termsScreen.includes('does not cancel a Google Play subscription'), 'Terms provide the correct Play subscription management path and cancellation separation');
 assert.ok(termsScreen.includes('October 30, 2026'), 'Terms updated date matches the latest substantive revision');
-assert.ok(privacyScreen.includes('Firebase Remote Config') && privacyScreen.includes('PayMongo') && privacyScreen.includes('bookmarks and bookmark deletion markers only') && privacyScreen.includes('remain on the originating device') && privacyScreen.includes('do not sell personal information for advertising'), 'Privacy policy describes bookmarks-only cloud storage and device-local learning history without claiming an unused analytics SDK');
+assert.ok(privacyScreen.includes('Firebase Remote Config') && privacyScreen.includes('PayMongo') && privacyScreen.includes('mastered-question marks (including removals)') && privacyScreen.includes('remain on the originating device') && privacyScreen.includes('do not sell personal information for advertising'), 'Privacy policy describes compact bookmarks/mastery sync and device-local learning history without claiming an unused analytics SDK');
 assert.ok(privacyScreen.includes('does not cancel a Google Play subscription') && privacyScreen.includes('Google Play and website purchases are billed through different systems'), 'Privacy policy explains separate billing and account-deletion effects');
 assert.ok(privacyScreen.includes('href="/account?tab=delete"') && !privacyScreen.includes('hyperionmaritime.org/delete-account'), 'Privacy policy links to the real in-app website account-deletion route');
 assert.ok(privacyScreen.includes('October 31, 2026'), 'Privacy policy updated date matches the latest substantive revision');
@@ -411,7 +411,9 @@ assert.ok(['DECK_OIC_NW', 'GMDSS_GOC', 'ENGINE_OIC_EW', 'DECK_MGT', 'ENGINE_MGT'
 assert.ok(practiceStore.includes("mode === 'MOCK' && qs.length < finalLimit") && practiceStore.includes('The exam was not shortened'), 'Practice store rejects any mock sample shorter than the required item count');
 assert.ok(questionBank.includes("if (randomSample) {") && questionBank.includes("Math.floor(Math.random() * (i + 1))") && questionBank.includes("allQuestions.slice(0, limit)"), 'Protected question-bank endpoint randomly shuffles the authorized competence pool before sampling without replacement');
 assert.ok(questionBank.includes('if (!freeOnly)') && questionBank.includes('authorizeTrack(admin, user, isAdmin, track)'), 'Full-bank question requests remain server-authorized by an active track license or admin access');
-assert.ok(questionBank.includes('if (freeOnly) text = sampleFreeCsv(assetPath, text)'), 'Free Reviewer sampling remains restricted to the designated public free sample');
+assert.ok(questionBank.includes('questionsForDelivery(assetPath, text, freeOnly, body.includeCanonicalIds === true)') &&
+  questionBank.includes('const content = freeOnly ? freeCsvSample(path, text) : { text };'),
+  'Free Reviewer sampling remains restricted to the public sample while canonical IDs are included when requested');
 assert.ok(mockExam.includes('SUBMIT EXAM'), 'Mock exam requires explicit submission');
 assert.ok(mockExam.includes("window.addEventListener('beforeunload', blockExit)"), 'Mock exam guards accidental exit');
 assert.ok(licenseStore.includes('await applyCachedOfflineEntitlements(userId)'), 'Failed signed-lease refresh restores only the cached lease for the current account');
@@ -430,7 +432,7 @@ assert.ok(searchScreen.includes("if (!isUnlocked)") && questionBank.includes('An
 assert.ok(searchScreen.includes('className="search-results-protected"') && searchScreen.includes('onCopy={(event) => event.preventDefault()}') && searchScreen.includes('onCut={(event) => event.preventDefault()}') && searchScreen.includes('onContextMenu={(event) => event.preventDefault()}'), 'Search question results prevent copying, cutting, and context-menu actions');
 assert.ok(indexCss.includes('.search-results-protected,') && indexCss.includes('-webkit-user-select: none;') && indexCss.includes('user-select: none;') && indexCss.includes('-webkit-touch-callout: none;'), 'Search question result text cannot be selected through normal desktop or mobile text selection');
 assert.ok(questionBank.includes('if (!freeOnly)') && questionBank.includes('An active license is required to retrieve these questions') && questionBank.includes('An active license is required to access paid question counts'), 'Backend rejects unauthenticated or unlicensed full-bank question and count requests');
-assert.ok(questionBank.includes('if (freeOnly) text = sampleFreeCsv(assetPath, text)') && questionBank.includes('if (body.action === "flashcards")') && questionBank.includes('if (body.action === "search")'), 'Backend free requests are limited to the designated sample while paid-content actions remain separately guarded');
+assert.ok(questionBank.includes('questionsForDelivery(assetPath, text, freeOnly, body.includeCanonicalIds === true)') && questionBank.includes('const content = freeOnly ? freeCsvSample(path, text) : { text };') && questionBank.includes('if (body.action === "flashcards")') && questionBank.includes('if (body.action === "search")'), 'Backend free requests are limited to the designated sample while paid-content actions remain separately guarded');
 assert.ok(abandonedCheckoutCleanup.includes('30 * 60 * 1000') && abandonedCheckoutCleanup.includes('.lt(\'created_at\', cutoff)'), 'Abandoned PayMongo cleanup considers checkouts after 30 minutes, never sooner');
 assert.ok(abandonedCheckoutCleanup.includes('x-hyperion-cron-token') && abandonedCheckoutCleanup.includes('verify_abandoned_checkout_cron_token'), 'Scheduled payment cleanup authenticates with a server-side secret');
 assert.ok(abandonedCheckoutCleanup.includes('metadataMatches(record, session, isBatch)') && abandonedCheckoutCleanup.includes('status') && abandonedCheckoutCleanup.includes('/expire'), 'Cleanup verifies checkout metadata and provider state before expiring sessions');
@@ -943,8 +945,8 @@ assert.ok(
   learningProgressFunction.includes('PROGRESS_ROW_CACHE_TTL_MS') &&
   learningProgressFunction.includes("select('updated_at')") &&
   learningProgressFunction.includes('revision.updated_at === cached.updatedAt') &&
-  learningProgressFunction.includes('sanitizeSnapshot(client, projectCloudBookmarks(snapshotData), allowedTracks)'),
-  'Warm-isolate progress reads verify the DB version and current question access while returning only bookmarked data'
+  learningProgressFunction.includes('sanitizeSnapshot(client, projectCloudBookmarks(snapshotData, upgraded), allowedTracks)'),
+  'Warm-isolate progress reads verify DB version and question access while returning only compact bookmark/mastery data'
 );
 
 assert.ok(progressPrivilegeMigration.includes('alter table public.user_learning_progress enable row level security') && progressPrivilegeMigration.includes('drop policy if exists "Users can read their own learning progress"'), 'Learning progress remains RLS-enabled without direct per-user JSON read policies');
@@ -1118,7 +1120,7 @@ assert.ok(questionFingerprintSource.includes('fingerprintCache.get(question)') &
 const fallbackStart = questionBankClient.indexOf('// Safari/iOS and installed PWAs can report online while the API is unreachable.');
 const fallbackBlock = questionBankClient.slice(fallbackStart, questionBankClient.indexOf('  } catch {', fallbackStart));
 assert.ok(fallbackBlock.includes('hasValidOfflineTrackLease(track)') && !fallbackBlock.includes("matchesCachedPack(true)") && !fallbackBlock.includes('getQuestionsByTrack(track, true)'), 'API-unreachable recovery allows only a signed licensed pack and never bulk-downloads free content');
-assert.ok(questionBankClient.includes('new JavaRandom(2065 + Number(compId.slice(1)) * 31)') && questionBank.includes('javaShuffle(valid, 2065 + Number(comp) * 31)'), 'Locally retained Deck OIC-NW free samples use the same deterministic per-competence selection as the protected server bank');
+assert.ok(questionBankClient.includes('new JavaRandom(2065 + Number(compId.slice(1)) * 31)') && questionBank.includes('javaShuffle(valid.map((_, index) => index), 2065 + Number(comp) * 31)'), 'Locally retained Deck OIC-NW free samples use the same deterministic per-competence selection as the protected server bank');
 assert.ok(questionBankClient.includes("id: question.id.replace(/-\\d+$/") && questionBankClient.includes("String(index + 1).padStart(3, '0')"), 'Locally generated shuffled Deck OIC-NW free samples receive the same sequential question IDs as the protected server sample');
 assert.ok(offlinePwaConfig.includes('jpg,jpeg,webp,avif') && offlinePwaConfig.includes('google-fonts-webfonts'), 'The service worker precaches bundled image formats and caches webfont assets for offline screens');
 assert.ok(topLoadingIndicator.includes('src="/logo.png"') && !topLoadingIndicator.includes('/logo.png?'), 'The loading indicator uses the exact local image URL that the service worker precaches');

@@ -18,6 +18,7 @@ const baseline = [
 const owner = '11111111-1111-4111-8111-111111111111'
 const saved = JSON.stringify({ version: 0, state: { items: [{ id: 'Q1', savedAt: 10 }] } })
 const ledger = JSON.stringify({ version: 1, bookmarks: { Q0: { at: 20, deleted: true } }, vault: { WRONG: { at: 15, deleted: true } } })
+const mastered = JSON.stringify([{ track_id: 'DECK_OIC_NW', question_id: 'D-F1-C1-014', mastered: false, changed_at_ms: 250 }])
 const full = { version: 1, savedAt: 1, activeSession: { questions: [], answers: {} }, storage: {
   'hyperion-bookmarks': saved, 'hyperion-progress-deletions': ledger,
   'hyperion-vault': JSON.stringify({ version: 0, state: { items: [] } }),
@@ -50,7 +51,19 @@ try {
     }
   }]), /Invalid progress deletion marker/)
   assert.equal((await db.query("select data ? 'activeSession' as has_session from public.user_learning_progress where user_id=$1", [owner])).rows[0].has_session, true)
-  console.log('PASS: DB preserves cloud bookmarks and deletion markers but rejects non-bookmark payload storage')
+
+  await db.exec(await readFile(new URL('20261128220700_permit_mastery_cloud.sql', migrations), 'utf8'))
+  const withMastery = { ...full, savedAt: 5, storage: { ...full.storage, 'hyperion-mastered': mastered } }
+  await db.query('update public.user_learning_progress set data=$2 where user_id=$1', [owner, withMastery])
+  assert.deepEqual(Object.keys((await get()).storage).sort(), ['hyperion-bookmarks', 'hyperion-mastered', 'hyperion-progress-deletions'])
+  assert.equal((await get()).storage['hyperion-mastered'], mastered)
+  await db.query('update public.user_learning_progress set data=$2 where user_id=$1', [owner, full])
+  assert.equal((await get()).storage['hyperion-mastered'], mastered, 'legacy bookmark writes retain all previous marks and unmark tombstones')
+  await assert.rejects(db.query('update public.user_learning_progress set data=$2 where user_id=$1', [owner, {
+    version: 1, storage: { 'hyperion-bookmarks': saved, 'hyperion-mastered': JSON.stringify([{ track_id: 'DECK_OIC_NW', question_id: 'WRONG', mastered: true, changed_at_ms: 2 }]) }
+  }]), /Invalid mastery/)
+  assert.equal((await get()).storage['hyperion-mastered'], mastered, 'invalid updates cannot destroy the last valid state')
+  console.log('PASS: DB clamps bookmarks/mastery, retains old-client marks and deletion markers, rejects invalid payloads')
 } finally {
   await db.close()
 }
