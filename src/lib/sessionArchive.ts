@@ -1,11 +1,9 @@
-import { canReadLocalProgress, captureLocalProgressAccess } from './localProgressIdentity'
+import { captureLocalProgressAccess } from './localProgressIdentity'
 import { canSyncCloudProgress, captureCloudProgressAccess } from './cloudProgressAccess'
 import type { SavedQuestionContext } from './savedQuestionSets'
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type { Question, TrackId, UserAnswer } from '../types/question'
-import { supabase, supabaseUrl, supabaseAnonKey } from './supabase'
-import { archiveBatches, archiveBatchAcknowledged } from './sessionArchiveBatch'
-import { invokeCompressedProgressWrite } from './progressUploadTransport'
+import { supabase } from './supabase'
 import { decryptJsonPayload, encryptJsonPayload } from './jsonPayloadCrypto.mjs'
 
 export type ArchivedSessionMode = 'PRACTICE' | 'DRILL' | 'MOCK'
@@ -288,100 +286,9 @@ export async function getSessionSnapshot(id: string, localOnly = false): Promise
   return localOnly ? getLocalSessionSnapshot(id) : (await loadSessionSnapshot(id)).snapshot
 }
 
-// Failures pause background work, never delete or acknowledge pending snapshots.
-// Keys include the account so a failed sync cannot throttle another user's work.
-const archiveRetryState = new Map<string, { failures: number; nextAt: number }>()
-const missingArchiveRetryAt = new Map<string, number>()
-function deferArchiveSync(userId: string, status?: number): void {
-  const failures = (archiveRetryState.get(userId)?.failures ?? 0) + 1
-  const delay = status === 400 || status === 404 || status === 401 || status === 403
-    ? 15 * 60_000
-    : Math.min(15 * 60_000, 30_000 * 2 ** Math.min(failures - 1, 5))
-  archiveRetryState.set(userId, { failures, nextAt: Date.now() + delay })
-}
-
-const archiveSyncJobs = new Map<string, { ids: Set<string>; promise: Promise<void> }>()
-/** Coalesce pending IDs; encrypted local records remain the source of retry work. */
-export async function syncSessionArchives(userId: string, ids: string[]): Promise<void> {
-  if (!supabase || navigator.onLine === false || !ids.length || !canSyncCloudProgress(userId) || !canReadLocalProgress(userId)) return
-  if ((archiveRetryState.get(userId)?.nextAt ?? 0) > Date.now()) return
-  const existing = archiveSyncJobs.get(userId)
-  if (existing) { ids.forEach(id => existing.ids.add(id)); return existing.promise }
-  const job = { ids: new Set(ids), promise: Promise.resolve() }
-  archiveSyncJobs.set(userId, job)
-  job.promise = (async () => {
-    try {
-      while (job.ids.size && canSyncCloudProgress(userId) && localStorage.getItem('hyperion-progress-owner') === userId) {
-        const pending = [...job.ids]
-        job.ids.clear()
-        await syncArchivePass(userId, pending)
-        if ((archiveRetryState.get(userId)?.nextAt ?? 0) > Date.now()) break
-      }
-    } catch { deferArchiveSync(userId) }
-    finally { if (archiveSyncJobs.get(userId) === job) archiveSyncJobs.delete(userId) }
-  })()
-  await job.promise
-}
-
-async function syncArchivePass(userId: string, ids: string[]): Promise<void> {
-  if (!supabase || navigator.onLine === false || !canSyncCloudProgress(userId)) return
-  const hasGrant = captureCloudProgressAccess(userId)
-  const hasOwner = captureLocalProgressAccess(userId)
-  const hasAccess = () => hasGrant() && hasOwner()
-  const { data } = await supabase.auth.getSession()
-  const session = data.session
-  if (!session || session.user.id !== userId || !hasAccess()) return
-  let uploads: { sessionId: string; snapshot: SessionSnapshot; hash: string }[] = []
-  const flushUploads = async (): Promise<boolean> => {
-    if (localStorage.getItem('hyperion-progress-owner') !== userId || !hasAccess()) return false
-    if (!uploads.length) return true
-    const response = await invokeCompressedProgressWrite(
-      { action: 'write-sessions', sessions: uploads.map(({ sessionId, snapshot }) => ({ sessionId, snapshot })) },
-      session.access_token,
-      () => localStorage.getItem('hyperion-progress-owner') === userId && hasAccess(),
-      (body, token) => supabase!.functions.invoke('learning-progress', {
-        headers: { Authorization: `Bearer ${token}` }, body
-      }),
-      { url: supabaseUrl, anonKey: supabaseAnonKey }
-    )
-    if (localStorage.getItem('hyperion-progress-owner') !== userId || !hasAccess()) return false
-    if (response.error || !archiveBatchAcknowledged(response.data, uploads.map(item => item.sessionId))) {
-      deferArchiveSync(userId, (response.error as { context?: { status?: number } } | null)?.context?.status)
-      return false
-    }
-    if (localStorage.getItem('hyperion-progress-owner') !== userId || !hasAccess()) return false
-    for (const item of uploads) localStorage.setItem(archiveMarker(userId, item.sessionId), item.hash)
-    uploads = []
-    return true
-  }
-  for (const id of ids) {
-    if (localStorage.getItem('hyperion-progress-owner') !== userId || !hasAccess()) return
-    const local = await getLocalSessionSnapshot(id)
-    if (localStorage.getItem('hyperion-progress-owner') !== userId || !hasAccess()) return
-    if (!local) {
-      const retryKey = userId + ':' + id
-      if ((missingArchiveRetryAt.get(retryKey) ?? 0) > Date.now()) continue
-      const result = await loadSessionSnapshot(id)
-      if (localStorage.getItem('hyperion-progress-owner') !== userId || !hasAccess()) return
-      if (result.status === 'unavailable' || result.status === 'sign-in-required') {
-        deferArchiveSync(userId); return
-      }
-      if (result.status === 'account-changed') return
-      if (result.status === 'not-found') missingArchiveRetryAt.set(retryKey, Date.now() + 15 * 60_000)
-      else missingArchiveRetryAt.delete(retryKey)
-      continue
-    }
-    const hash = await archiveSnapshotHash(local)
-    if (localStorage.getItem('hyperion-progress-owner') !== userId || !hasAccess()) return
-    if (localStorage.getItem(archiveMarker(userId, id)) === hash) continue
-    const candidate = { sessionId: id, snapshot: local, hash }
-    // Stream bounded batches instead of decrypting an entire large history at once.
-    if (uploads.length && archiveBatches([...uploads, candidate]).length > 1 && !await flushUploads()) return
-    uploads.push(candidate)
-    if (uploads.length === 10 && !await flushUploads()) return
-  }
-  if (!await flushUploads()) return
-  archiveRetryState.delete(userId)
+/** New sessions remain encrypted locally; old cloud archives can still be read. */
+export async function syncSessionArchives(_userId: string, _ids: string[]): Promise<void> {
+  // Compatibility no-op until the older progress synchronization callers retire.
 }
 
 /** Retained for older callers: license expiry must not delete saved audits. */

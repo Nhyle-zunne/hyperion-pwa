@@ -16,6 +16,7 @@ Deno.test('archive batches authenticate owners and validate every item before on
   Deno.env.set('SUPABASE_ANON_KEY', 'fixture-anon')
   Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'fixture-service')
   Deno.env.set('ADMIN_EMAILS', '')
+  Deno.env.set('ENABLE_LEGACY_CLOUD_SESSION_WRITES', 'true')
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init), url = new URL(req.url)
     if (url.pathname.endsWith('/rpc/get_learning_progress_owned_tracks')) {
@@ -111,5 +112,6 @@ Deno.test('archive batches authenticate owners and validate every item before on
   } finally {
     globalThis.fetch = originalFetch
     Object.assign(Deno, { serve: originalServe })
+    Deno.env.delete('ENABLE_LEGACY_CLOUD_SESSION_WRITES')
   }
 })
