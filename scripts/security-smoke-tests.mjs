@@ -101,6 +101,7 @@ const questionFingerprintSource = await read('../src/lib/questionFingerprint.mjs
 const offlinePwaConfig = await read('../vite.config.ts');
 const encryptedPersistStorage = await read('../src/lib/encryptedPersistStorage.ts');
 const progressSyncSource = await read('../src/lib/progressSync.ts');
+const progressUploadTransport = await read('../src/lib/progressUploadTransport.ts');
 const bookmarksStore = await read('../src/stores/bookmarksStore.ts');
 const vaultStore = await read('../src/stores/vaultStore.ts');
 const vaultScreen = await read('../src/screens/VaultScreen.tsx');
@@ -916,7 +917,7 @@ assert.ok(learningProgressFunction.includes("client.functions.invoke('question-b
 assert.ok(learningProgressFunction.includes("req.headers.get('content-length')") && learningProgressFunction.includes('Number(declaredLength) > maxBytes'), 'Learning progress rejects oversized declared request bodies before reading them');
 assert.ok(learningProgressFunction.includes('if (declaredLength && /^\\d+$/.test(declaredLength)'), 'Learning progress validates Content-Length as decimal digits before applying the early size check');
 assert.ok(learningProgressFunction.includes('decodedStream.getReader()') && learningProgressFunction.includes('totalBytes > maxBytes') && learningProgressFunction.includes("new DecompressionStream('gzip')"), 'Learning progress enforces the decompressed UTF-8 byte limit while streaming request data');
-assert.ok(learningProgressFunction.includes("'content-encoding'") && progressSyncSource.includes("new CompressionStream('gzip')") && progressSyncSource.includes("'Content-Encoding': 'gzip'"), 'PWA progress writes use bounded server-side gzip decompression and compressed client uploads');
+assert.ok(learningProgressFunction.includes("'content-encoding'") && progressUploadTransport.includes("new CompressionStream('gzip')") && progressUploadTransport.includes("'Content-Encoding': 'gzip'") && progressSyncSource.includes('invokeCompressedProgressWrite') && sessionArchive.includes('invokeCompressedProgressWrite'), 'PWA progress and session archives use bounded server-side gzip decompression and compressed client uploads');
 assert.ok(learningProgressFunction.includes('error instanceof PayloadTooLargeError'), 'Oversized streamed payloads return HTTP 413 rather than a generic parsing error');
 assert.ok(progressSyncSource.includes("functions.invoke('learning-progress'") && !progressSyncSource.includes(".from(TABLE)"), 'The browser no longer directly reads or writes user_learning_progress');
 assert.ok(functionConfig.includes('[functions.learning-progress]') && functionConfig.includes('verify_jwt = true'), 'Learning progress endpoint requires a valid JWT');

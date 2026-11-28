@@ -14,6 +14,7 @@ import { useVaultStore } from '../stores/vaultStore'
 import { useBookmarksStore } from '../stores/bookmarksStore'
 import { usePracticeStore } from '../stores/practiceStore'
 import { supabase, supabaseUrl, supabaseAnonKey } from './supabase'
+import { invokeCompressedProgressWrite } from './progressUploadTransport'
 import { recoverSavedCollections, readEncryptedPersistedValue, removeEncryptedPersistedValue, writeEncryptedPersistedValue } from './encryptedPersistStorage'
 import { filterProgressCollection, mergeProgressDeletionLedgers } from './progressDeletionLedger'
 
@@ -761,49 +762,6 @@ function scheduleUpload(delay = 800): void {
   }, Math.max(delay, remaining))
 }
 
-async function invokeCompressedProgressWrite(
-  body: Record<string, unknown>,
-  accessToken: string,
-  canSend: () => boolean
-): Promise<{ data: any; error: any }> {
-  if (!canSend()) return {data:null,error:new Error('Cloud synchronization paused.')}
-  const serialized = JSON.stringify(body)
-  if (
-    typeof CompressionStream === 'undefined' ||
-    !supabaseUrl ||
-    !supabaseAnonKey ||
-    new TextEncoder().encode(serialized).byteLength < 4096
-  ) {
-    return supabase!.functions.invoke('learning-progress', { headers: { Authorization: `Bearer ${accessToken}` }, body })
-  }
-
-  const compressedBody = await new Response(
-    new Blob([serialized]).stream().pipeThrough(new CompressionStream('gzip'))
-  ).arrayBuffer()
-
-  if (!canSend()) return {data:null,error:new Error('Cloud synchronization paused.')}
-  const response = await fetch(`${supabaseUrl}/functions/v1/learning-progress`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      apikey: supabaseAnonKey,
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-      'Content-Encoding': 'gzip'
-    },
-    body: compressedBody
-  })
-  const data = await response.json()
-  if (!response.ok) {
-    const error = new Error(
-      typeof data?.error === 'string' ? data.error : 'The progress service rejected the save.'
-    ) as Error & { context?: { status: number } }
-    error.context = { status: response.status }
-    return { data: null, error }
-  }
-  return { data, error: null }
-}
-
 async function uploadSnapshot(): Promise<void> {
   if (navigator.onLine === false) return
   if (!supabase || !activeUserId || !cloudReady || hydrating || !canSyncCloudProgress(activeUserId)) return
@@ -911,7 +869,10 @@ async function uploadSnapshot(): Promise<void> {
         action: 'write',
         data: snapshotToUpload,
         expected_updated_at: expectedUpdatedAt
-      }, sessionData.session.access_token, isCurrent)
+      }, sessionData.session.access_token, isCurrent,
+      (body, token) => supabase!.functions.invoke('learning-progress', {
+        headers: { Authorization: `Bearer ${token}` }, body
+      }), { url: supabaseUrl, anonKey: supabaseAnonKey })
 
       if (!isCurrent()) return
       if (!writeError && writeResult?.ok === true) {
