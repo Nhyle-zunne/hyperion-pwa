@@ -3,7 +3,8 @@ set local lock_timeout = '5s';
 
 -- Clamp every privileged insert/update to bookmark data, including legacy
 -- incremental RPCs. This runs AFTER the existing bookmark-preservation trigger.
--- Existing rows remain untouched until the separately verified cleanup.
+-- Existing rows are not bulk-updated by this migration. Any subsequent
+-- progress-row write is immediately clamped; preflight must precede rollout.
 create or replace function public.bookmarks_only_learning_progress(p_data jsonb)
 returns jsonb language plpgsql immutable set search_path = '' as $$
 declare
