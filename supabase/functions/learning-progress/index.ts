@@ -196,12 +196,13 @@ function canonicalMasteryMarks(raw: unknown): string | null {
     // Free samples and older device-only IDs never belong in paid cloud storage.
     if (item.question_id.startsWith('local:')) continue
     if (!MASTERY_ID_PATTERNS[item.track_id].test(item.question_id)) throw new Error('Invalid mastery question ID.')
+    const changedAt = Number(item.changed_at_ms)
     const key = `${item.track_id}:${item.question_id}`
     const current = marks.get(key)
-    if (!current || item.changed_at_ms > current.changed_at_ms ||
-        (item.changed_at_ms === current.changed_at_ms && !item.mastered)) {
+    if (!current || changedAt > current.changed_at_ms ||
+        (changedAt === current.changed_at_ms && !item.mastered)) {
       marks.set(key, { track_id: item.track_id, question_id: item.question_id,
-        mastered: item.mastered, changed_at_ms: item.changed_at_ms })
+        mastered: item.mastered, changed_at_ms: changedAt })
     }
   }
   return JSON.stringify([...marks.values()].sort((a, b) =>
