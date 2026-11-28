@@ -1291,9 +1291,8 @@ Deno.serve(async (req: Request) => {
       }).sort((left, right) => (sourceInfo(left)?.part ?? 0) - (sourceInfo(right)?.part ?? 0));
       const allQuestions: Record<string, unknown>[] = [];
       for (const assetPath of paths) {
-        let text = await privateText(admin, assetPath);
-        if (freeOnly) text = sampleFreeCsv(assetPath, text);
-        allQuestions.push(...toSearchQuestions(assetPath, text));
+        const text = await privateText(admin, assetPath);
+        allQuestions.push(...questionsForDelivery(assetPath, text, freeOnly, body.includeCanonicalIds === true));
       }
       if (randomSample) {
         for (let i = allQuestions.length - 1; i > 0; i--) {

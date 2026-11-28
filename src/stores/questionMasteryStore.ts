@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import { localProgressIdentity, subscribeLocalProgressReady } from '../lib/localProgressIdentity'
 import { fingerprintQuestion } from '../lib/questionFingerprint.mjs'
 import { isCloudMasteryMark, mergeCloudMasteryMarks, serializeCloudMastery, type CloudMasteryMark } from '../lib/masteryCloudPolicy.mjs'
+import { legacyMasteryRanges } from '../lib/masteryLegacyRanges.mjs'
 import type { Question, TrackId } from '../types/question'
 
 type Owner = string | null
@@ -170,6 +171,24 @@ async function promoteLegacyMarks(questions: Question[], free: boolean, active: 
   if (moved && active === activeOwner) {
     publishMarks(active, await readMarks(active))
     notifyLocalEdit?.()
+  }
+}
+
+/** Resolve older paid offline marks only against licensed canonical question data.
+ * Failed or changed questions leave the original IndexedDB marks intact.
+ */
+export async function reconcileLegacyPaidMastery(owner: string): Promise<void> {
+  const active = activeOwner
+  if (!active || active.owner !== owner || !useQuestionMasteryStore.getState().ready ||
+      (typeof navigator !== 'undefined' && navigator.onLine === false)) return
+  const ranges = legacyMasteryRanges(await readMarks(active))
+  if (!ranges.length || active !== activeOwner) return
+  const { fetchCanonicalMasteryPage } = await import('../lib/questionBank')
+  for (const range of ranges) {
+    if (active !== activeOwner) return
+    const questions = await fetchCanonicalMasteryPage(range.track, range.competenceId, range.part, range.offset, range.limit)
+    if (active !== activeOwner) return
+    if (questions.length) await findMasteredQuestionIds(questions, false)
   }
 }
 

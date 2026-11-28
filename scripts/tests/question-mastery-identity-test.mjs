@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { questionsForDelivery } from '../../supabase/functions/_shared/bankCodec.ts'
 
 const csv = 'No,Question,A,B,C,D,Answer,Explanation\n5,Question five,One,Two,Three,Four,A,Explanation\n8,Question eight,One,Two,Three,Four,B,Explanation'
@@ -26,3 +27,7 @@ const gmdss = questionsForDelivery('gmdss/c1_part1.csv.enc',
   true, true)
 assert.equal(gmdss[0].canonicalQuestionId, 'G-C1-P1-001')
 console.log('PASS: all reviewer tracks emit the shared mastery IDs and retain existing session IDs')
+
+const legacyEdge = await readFile(new URL('../../supabase/functions/question-bank/index.ts', import.meta.url), 'utf8')
+assert.match(legacyEdge, /allQuestions\.push\(\.\.\.questionsForDelivery\(assetPath, text, freeOnly, body\.includeCanonicalIds === true\)\)/,
+  'Direct Edge question delivery honors canonical-ID requests when GitHub Worker mode is disabled')

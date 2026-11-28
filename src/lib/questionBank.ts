@@ -656,6 +656,25 @@ async function loadQuestionsByCompetenceInternal(
   return result
 }
 
+/** Resolve canonical IDs for pre-mastery offline packs without replacing their local copy.
+ * Failed protected delivery must not fall back to unverified cached mappings.
+ */
+export async function fetchCanonicalMasteryPage(
+  track: TrackId, competenceId: string, part: number | undefined, offset: number, limit: number
+): Promise<Question[]> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return []
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200) return []
+  const { data, error } = await invokeQuestionBank({
+    body: { action: 'questions', track, competenceId, part, freeOnly: false, offset, limit }
+  })
+  if (error) throw error
+  if (!Array.isArray(data?.questions)) throw new Error('Canonical question lookup failed.')
+  return (data.questions as Question[]).filter(question =>
+    question.track === track && question.competenceId === competenceId &&
+    typeof question.canonicalQuestionId === 'string' && question.canonicalQuestionId.length > 0
+  )
+}
+
 export async function getQuestionsByCompetence(
   track: TrackId,
   competenceId: string,

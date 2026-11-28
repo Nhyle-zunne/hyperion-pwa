@@ -18,7 +18,7 @@ import { invokeCompressedProgressWrite } from './progressUploadTransport'
 import { recoverSavedCollections, readEncryptedPersistedValue, removeEncryptedPersistedValue, writeEncryptedPersistedValue } from './encryptedPersistStorage'
 import { filterProgressCollection, mergeProgressDeletionLedgers } from './progressDeletionLedger'
 import { BOOKMARKS_CLOUD_POLICY, overlayCloudBookmarks, projectBookmarkSnapshot } from './bookmarksCloudPolicy.mjs'
-import { exportCloudQuestionMastery, mergeCloudQuestionMastery } from '../stores/questionMasteryStore'
+import { exportCloudQuestionMastery, mergeCloudQuestionMastery, reconcileLegacyPaidMastery, useQuestionMasteryStore } from '../stores/questionMasteryStore'
 
 const OWNER_KEY = 'hyperion-progress-owner'
 const LOCAL_DIRTY_KEY = 'hyperion-progress-unclaimed-dirty'
@@ -101,6 +101,34 @@ const MIN_UPLOAD_INTERVAL_MS = 300_000
 let uploadQueued = false
 let unsubscribeStores: (() => void)[] = []
 let authSubscription: { unsubscribe: () => void } | null = null
+let legacyReconcileTimer: ReturnType<typeof setTimeout> | null = null
+let legacyReconcileInFlight = false
+let lastLegacyReconcile: { owner: string; signature: string } | null = null
+
+function scheduleLegacyMasteryReconcile(owner: string) {
+  if (legacyReconcileTimer) clearTimeout(legacyReconcileTimer)
+  legacyReconcileTimer = setTimeout(() => {
+    legacyReconcileTimer = null
+    if (legacyReconcileInFlight || !started || !cloudReady || activeUserId !== owner ||
+        !canSyncCloudProgress(owner) || navigator.onLine === false) return
+    const state = useQuestionMasteryStore.getState()
+    if (!state.ready || state.owner !== owner) return
+    const signature = Object.values(state.records)
+      .filter(mark => mark.question_id.startsWith('local:paid:'))
+      .map(mark => `${mark.track_id}:${mark.question_id}:${mark.mastered}:${mark.changed_at_ms}`)
+      .sort().join('|')
+    if (!signature || (lastLegacyReconcile?.owner === owner && lastLegacyReconcile.signature === signature)) return
+    lastLegacyReconcile = { owner, signature }
+    legacyReconcileInFlight = true
+    void reconcileLegacyPaidMastery(owner).catch(() => {
+      // A revoked lease, a changed bank or a disconnected device preserves the
+      // original marks. Retry once a new authenticated online session begins.
+    }).finally(() => {
+      legacyReconcileInFlight = false
+      if (activeUserId === owner) scheduleLegacyMasteryReconcile(owner)
+    })
+  }, 1200)
+}
 
 const dirtyKey = (userId: string) => DIRTY_PREFIX + userId
 
@@ -1237,6 +1265,7 @@ async function initializeUserInternal(userId: string, force: boolean, epoch: num
   if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
   cloudReady = true
   requestPolicy.succeeded(userId)
+  scheduleLegacyMasteryReconcile(userId)
   void syncCurrentSessionArchives(userId)
   if (shouldUpload) {
     try {
@@ -1320,6 +1349,8 @@ export function startLearningProgressSync(): () => void {
   const cancelCloudWork = () => {
     cloudReady = false
     uploadQueued = false
+    if (legacyReconcileTimer) clearTimeout(legacyReconcileTimer)
+    legacyReconcileTimer = null
     for (const timer of [uploadTimer, retryTimer, archiveTimer]) if (timer) clearTimeout(timer)
     uploadTimer = retryTimer = archiveTimer = null
     pendingArchiveIds.clear()
@@ -1335,6 +1366,7 @@ export function startLearningProgressSync(): () => void {
   })
 
   const onOnline = () => {
+    lastLegacyReconcile = null
     // A cached offline lease cannot establish that a subscription was not revoked
     // while disconnected. Current signed verification precedes all cloud progress.
     useLicenseStore.setState({ cloudSyncVerified: false })
@@ -1351,9 +1383,17 @@ export function startLearningProgressSync(): () => void {
   window.addEventListener('hyperion:progress-local-change', handleMockPlanChange)
   window.addEventListener('hyperion:practice-progress-saved', handleSavedPracticeChange)
   const handleMasteryChange = (event: Event) => {
-    if ((event as CustomEvent<{ owner?: string }>).detail?.owner === activeUserId) noteLocalChange('other')
+    if ((event as CustomEvent<{ owner?: string }>).detail?.owner === activeUserId) {
+      noteLocalChange('other')
+      if (activeUserId) scheduleLegacyMasteryReconcile(activeUserId)
+    }
   }
   window.addEventListener('hyperion:mastery-local-change', handleMasteryChange)
+  const unsubscribeMastery = useQuestionMasteryStore.subscribe((state, previous) => {
+    if (state.ready && (!previous.ready || state.owner !== previous.owner) && state.owner && state.owner === activeUserId) {
+      scheduleLegacyMasteryReconcile(state.owner)
+    }
+  })
   const flushPendingArchiveSync = () => {
     if (archiveTimer) { clearTimeout(archiveTimer); archiveTimer = null }
     const userId = activeUserId
@@ -1456,6 +1496,9 @@ export function startLearningProgressSync(): () => void {
     if (uploadTimer) clearTimeout(uploadTimer)
     if (retryTimer) clearTimeout(retryTimer)
     if (archiveTimer) clearTimeout(archiveTimer)
+    if (legacyReconcileTimer) clearTimeout(legacyReconcileTimer)
+    legacyReconcileTimer = null
+    lastLegacyReconcile = null
     if (localCacheTimer) clearTimeout(localCacheTimer)
     localCacheTimer = null
     uploadTimer = retryTimer = archiveTimer = null
@@ -1476,6 +1519,7 @@ export function startLearningProgressSync(): () => void {
     window.removeEventListener('pagehide', flushPendingOnHide)
     authSubscription?.unsubscribe()
     authSubscription = null
+    unsubscribeMastery()
     unsubscribeStores.forEach((unsubscribe) => unsubscribe())
     unsubscribeStores = []
   }
