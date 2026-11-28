@@ -31,7 +31,7 @@ try{
  await context.setOffline(false)
  assert.equal(await page.evaluate(id=>window.syncFixture.resume(id),freeSession),true)
  assert.equal(await page.evaluate(()=>window.syncFixture.calls.length),0)
- // Activation hydrates cloud history before merging the account's free local work.
+ // Activation imports cloud bookmarks but never reintroduces retired cloud study history.
  await page.evaluate(()=>{
   const user=window.syncFixture.users.a
   const remote={id:'cloud-before-purchase',mode:'PRACTICE',track:'DECK_OIC_NW',competenceId:'C1',correct:1,total:1,percent:100,durationMs:2000,startedAt:1,finishedAt:2}
@@ -39,25 +39,23 @@ try{
   window.syncFixture.license(true)
  })
  await page.waitForFunction(()=>window.syncFixture.calls.some(x=>x.action==='read'))
- await page.waitForFunction(()=>window.syncFixture.history().entries.some(x=>x.id==='cloud-before-purchase'))
+ assert.equal(await page.evaluate(()=>window.syncFixture.history().entries.some(x=>x.id==='cloud-before-purchase')),false,'Old cloud history must not overwrite or import into local study data')
+ assert.ok(await page.evaluate(()=>window.syncFixture.history().entries.some(x=>x.id==='local-free')),'Purchase preserves local free-session history')
+ assert.equal(await page.evaluate(()=>window.syncFixture.history().savedSessions.some(x=>x.id==='cloud-resume')),false,'Old cloud resumable sessions are not restored')
+ await page.evaluate(()=>window.syncFixture.addBookmark())
  await page.clock.fastForward(1000);await page.waitForFunction(()=>window.syncFixture.calls.some(x=>x.action==='write'))
- assert.ok(await page.evaluate(()=>window.syncFixture.history().entries.some(x=>x.id==='local-free')),'Activation merges rather than overwrites local study')
- assert.ok(await page.evaluate(()=>window.syncFixture.history().savedSessions.some(x=>x.id==='cloud-resume')),'Purchase preserves an existing cross-device resumable session')
- await page.evaluate(()=>{window.syncFixture.history().removeSavedSessionById('cloud-resume');window.syncFixture.history().markDeleted('saved','cloud-soft-deleted')})
+ assert.deepEqual(await page.evaluate(()=>Object.keys(JSON.parse(localStorage.getItem('fixture-cloud:'+window.syncFixture.users.a)).data.storage).sort()),['hyperion-bookmarks','hyperion-progress-deletions'],'Only bookmarks and bookmark deletion markers leave the browser')
  const paidCalls=await page.evaluate(()=>window.syncFixture.calls.length)
- await page.evaluate(()=>{window.syncFixture.license(false);window.syncFixture.study('expired-local');const key='fixture-cloud:'+window.syncFixture.users.a;const cloud=JSON.parse(localStorage.getItem(key));const history=JSON.parse(cloud.data.storage['hyperion-history']);history.state.savedSessions.find(x=>x.id==='cloud-soft-deleted').savedAt=Date.now()+5000;history.state.savedSessions.push({id:'android-while-expired',mode:'PRACTICE',track:'DECK_OIC_NW',competenceId:'C1',currentIndex:0,total:1,answered:0,savedAt:4});cloud.data.storage['hyperion-history']=JSON.stringify(history);cloud.updated_at=new Date().toISOString();localStorage.setItem(key,JSON.stringify(cloud));window.dispatchEvent(new Event('online'))})
+ await page.evaluate(()=>{window.syncFixture.license(false);window.syncFixture.study('expired-local');const key='fixture-cloud:'+window.syncFixture.users.a;const cloud=JSON.parse(localStorage.getItem(key));cloud.data.storage['hyperion-history']=JSON.stringify({version:0,state:{entries:[{id:'should-stay-cloud-only',mode:'PRACTICE',track:'DECK_OIC_NW',finishedAt:Date.now()}],savedSessions:[]}});cloud.updated_at=new Date().toISOString();localStorage.setItem(key,JSON.stringify(cloud));window.dispatchEvent(new Event('online'))})
  await page.clock.fastForward(901000);await page.waitForTimeout(200)
  assert.equal(await page.evaluate(()=>window.syncFixture.calls.length),paidCalls,'Expiry disables automatic requests while preserving local work')
  await page.evaluate(()=>window.syncFixture.license(true))
  await page.waitForFunction(before=>window.syncFixture.calls.length>before,paidCalls)
  await page.waitForTimeout(100);await page.clock.fastForward(1000)
- await page.waitForFunction(()=>JSON.parse(localStorage.getItem('fixture-cloud:'+window.syncFixture.users.a)).data.storage['hyperion-history'].includes('expired-local'))
  const history=await page.evaluate(()=>window.syncFixture.history().entries.map(x=>x.id))
  assert.equal(new Set(history).size,history.length,'Renewal does not duplicate sessions')
- assert.ok(history.includes('cloud-before-purchase')&&history.includes('local-free')&&history.includes('expired-local'))
- assert.ok(await page.evaluate(()=>window.syncFixture.history().savedSessions.some(x=>x.id==='android-while-expired')),'Renewal preserves sessions newly saved on the other device')
- assert.equal(await page.evaluate(()=>window.syncFixture.history().savedSessions.some(x=>x.id==='cloud-resume')),false,'Renewal respects an explicitly discarded known session')
- assert.ok(await page.evaluate(()=>window.syncFixture.history().savedSessions.find(x=>x.id==='cloud-soft-deleted')?.deletedAt),'Renewal preserves local soft-deletion markers')
+ assert.ok(history.includes('local-free')&&history.includes('expired-local'),'Local history remains available after expiry and renewal')
+ assert.equal(history.includes('cloud-before-purchase')||history.includes('should-stay-cloud-only'),false,'Cloud history must not be rehydrated after renewal')
 
  // Revocation leaves encrypted local snapshots intact without remote archive uploads.
  const revokeIds=await page.evaluate(()=>window.syncFixture.seed('revoke-',23))
@@ -145,20 +143,17 @@ try{
  assert.equal(leakedHistory,false,'Canceled owner restore cannot be claimed as another account guest progress')
  assert.ok(await pp.evaluate(()=>window.syncFixture.bookmarks().includes('recovery-fixture-3')),'Interrupted target cache must retain its complete saved questions')
  await privacy.close()
- // An obsolete missing-row recovery must not schedule a read after revoke/renew.
+ // A legacy cloud-recovery marker must never issue a retired recovery RPC.
  const race=await browser.newContext()
  await race.route('**/*',route=>['localhost','127.0.0.1','[::1]'].includes(new URL(route.request().url()).hostname)?route.continue():route.abort())
  await race.addInitScript(()=>{localStorage.setItem('fixture-license','free');localStorage.setItem('hyperion-cloud-recovery-v1:11111111-1111-4111-8111-111111111111',String(Date.now()-1000000))})
  const rp=await race.newPage();await rp.clock.install();await rp.goto(process.env.HYPERION_RECOVERY_TEST_URL);await rp.waitForFunction(()=>window.syncFixture)
- await rp.evaluate(()=>{window.syncFixture.holdRecovery(0);window.syncFixture.license(true)})
- await rp.waitForFunction(()=>window.syncFixture.calls.filter(x=>x.action==='recover-saved').length===1)
+ await rp.evaluate(()=>window.syncFixture.license(true))
+ await rp.waitForFunction(()=>window.syncFixture.calls.some(x=>x.action==='read'))
  await rp.evaluate(()=>{window.syncFixture.license(false);window.syncFixture.license(true)})
  await rp.waitForFunction(()=>window.syncFixture.calls.filter(x=>x.action==='read').length>=2)
  await rp.waitForTimeout(150);await rp.clock.fastForward(1000)
- await rp.waitForFunction(()=>window.syncFixture.calls.some(x=>x.action==='write'))
- const safeReads=await rp.evaluate(()=>window.syncFixture.calls.filter(x=>x.action==='read').length)
- await rp.evaluate(()=>window.syncFixture.releaseRecovery());await rp.waitForTimeout(150)
- assert.equal(await rp.evaluate(()=>window.syncFixture.calls.filter(x=>x.action==='read').length),safeReads,'Obsolete recovery cannot create a follow-up read in a renewed grant')
+ assert.equal(await rp.evaluate(()=>window.syncFixture.calls.filter(x=>x.action==='recover-saved').length),0,'Old markers cannot resurrect retired cloud recovery')
  await race.close()
  // Preserve public free practice when the optional Supabase client is unavailable.
  const publicOnly=await browser.newContext()

@@ -43,12 +43,13 @@ Deno.test('conditional progress reads omit unchanged data only after fresh acces
   }) as typeof fetch
   const request = (user: string, hash?: unknown) => {
     const token = 'fixture.' + btoa(JSON.stringify({ role: 'authenticated', sub: user, exp: Date.now() / 1000 + 600 })) + '.fixture'
-    return handler!(new Request('http://fixture.invalid/functions/v1/learning-progress', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'read', known_snapshot_hash: hash }) }))
+    return handler!(new Request('http://fixture.invalid/functions/v1/learning-progress', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'read', cloud_policy: 'bookmarks-only-v1', known_snapshot_hash: hash }) }))
   }
   try {
     await import('../functions/learning-progress/index.ts')
     const initial = await (await request(userA)).json()
-    assert.equal(initial.data.activeSession.sessionId, 'saved-session')
+    assert.equal(initial.data.activeSession, null)
+    assert.deepEqual(Object.keys(initial.data.storage).sort(), ['hyperion-bookmarks', 'hyperion-progress-deletions'])
     assert.match(initial.snapshot_hash, /^[0-9a-f]{64}$/)
     const response = await request(userA, initial.snapshot_hash)
     const unchangedText = await response.text()
@@ -74,7 +75,7 @@ Deno.test('conditional progress reads omit unchanged data only after fresh acces
     assert.ok(expired.data, 'License expiry must re-sanitize even when DB revision is unchanged')
     assert.equal(expired.data.activeSession, null)
     assert.deepEqual(JSON.parse(expired.data.storage['hyperion-bookmarks']).state.items, [])
-    assert.equal(expired.data.storage['hyperion-history'], 'saved history')
+    assert.equal(Object.hasOwn(expired.data.storage, 'hyperion-history'), false)
     assert.notEqual(expired.snapshot_hash, changed.snapshot_hash)
     authorizationFailure = true
     assert.equal((await request(userA, expired.snapshot_hash)).status, 503)

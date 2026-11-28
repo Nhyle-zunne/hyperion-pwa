@@ -33,7 +33,7 @@ function setup() {
   const environment = {
     Deno: {
       serve: (fn) => { handler = fn },
-      env: { get: (key) => ({ SUPABASE_URL: 'https://fixture.invalid', SUPABASE_ANON_KEY: 'fixture', SUPABASE_SERVICE_ROLE_KEY: 'fixture' })[key] ?? '' }
+      env: { get: (key) => ({ SUPABASE_URL: 'https://fixture.invalid', SUPABASE_ANON_KEY: 'fixture', SUPABASE_SERVICE_ROLE_KEY: 'fixture', ENABLE_LEGACY_CLOUD_SESSION_WRITES: 'true' })[key] ?? '' }
     },
     Request, Response, Headers, TextEncoder, TextDecoder, Blob, CompressionStream, DecompressionStream, URL, crypto, atob,
     console,
@@ -68,7 +68,7 @@ test('new cloud session archives are declined rather than falsely acknowledged',
 
 test('never-licensed free accounts cannot insert any progress row', async () => {
   const { send, records } = setup()
-  const response = await send({ action: 'write', expected_updated_at: null, data: { version: 1, storage: {}, savedAt: 1 } })
+  const response = await send({ action: 'write', cloud_policy: 'bookmarks-only-v1', expected_updated_at: null, data: { version: 1, storage: {}, savedAt: 1 } })
   assert.equal(response.status, 403)
   assert.deepEqual(records, [], 'A free-account write must not create an empty progress snapshot')
 })

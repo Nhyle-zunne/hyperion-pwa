@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 type Handler = (req: Request) => Promise<Response>
-Deno.test('saved-data service scopes recovery and audits, preserves expired-owner backups, and gates reads', async () => {
+Deno.test('legacy audit reads stay account-scoped while new archive and recovery writes are retired', async () => {
   const userA = '11111111-1111-4111-8111-111111111111'
   const userB = '22222222-2222-4222-8222-222222222222'
   const originalFetch = globalThis.fetch
@@ -9,7 +9,6 @@ Deno.test('saved-data service scopes recovery and audits, preserves expired-owne
   let handler: Handler | undefined
   let active = true
   let playOnly = false
-  let historical = true
   const rows = new Map<string, unknown>()
   const calls: { url: URL; body: any }[] = []
   const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
@@ -18,7 +17,7 @@ Deno.test('saved-data service scopes recovery and audits, preserves expired-owne
   Deno.env.set('SUPABASE_ANON_KEY', 'fixture-anon')
   Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'fixture-service')
   Deno.env.set('ADMIN_EMAILS', '')
-  Deno.env.set('ENABLE_LEGACY_CLOUD_SESSION_WRITES', 'true')
+  Deno.env.set('ENABLE_LEGACY_CLOUD_SESSION_WRITES', 'true') // Even a stale override must not re-enable uploads.
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
@@ -28,22 +27,9 @@ Deno.test('saved-data service scopes recovery and audits, preserves expired-owne
       assert.ok([userA,userB].includes(body.p_user_id))
       return json(active || playOnly ? [{ user_id: body.p_user_id, track_id: 'DECK_OIC_NW', expires_at: '2099-01-01T00:00:00Z' }] : [])
     }
-    if (url.pathname.endsWith('/rpc/get_learning_progress_owned_tracks')) {
-      assert.ok([userA,userB].includes(body.p_user_id))
-      return json(historical ? [{ track_id: 'DECK_OIC_NW' }] : [])
-    }
-    if (url.pathname.endsWith('/entitlements')) return json((url.searchParams.has('status') ? active : historical) ? [{ track_id: 'DECK_OIC_NW' }] : [])
+    if (url.pathname.endsWith('/entitlements')) return json(active ? [{ track_id: 'DECK_OIC_NW' }] : [])
     if (url.pathname.endsWith('/google_play_entitlements')) return json([])
-    if (url.pathname.endsWith('/rpc/recover_learning_progress_collections')) return json({ found: true, applied: true })
     if (url.pathname.endsWith('/question-bank')) return json({ bookmarkAllowedIndexes: [], vaultAllowedIndexes: [], legacySavedPracticeAllowed: false, activeSessionAllowed: false })
-    if (url.pathname.endsWith('/rpc/upsert_learning_session_archives_if_changed')) {
-      assert.ok(Array.isArray(body.p_sessions))
-      for (const item of body.p_sessions) {
-        assert.equal(item.data.sessionId,item.session_id)
-        rows.set(body.p_user_id + ':' + item.session_id, item.data)
-      }
-      return json(body.p_sessions.length)
-    }
     if (url.pathname.endsWith('/user_learning_session_archives')) {
       if (req.method === 'GET') {
         const key = url.searchParams.get('user_id')?.replace('eq.', '') + ':' + url.searchParams.get('session_id')?.replace('eq.', '')
@@ -61,8 +47,9 @@ Deno.test('saved-data service scopes recovery and audits, preserves expired-owne
     await import('../functions/learning-progress/index.ts')
     assert.ok(handler)
     const snapshot = { sessionId: 'audit-1', track: 'DECK_OIC_NW', startedAt: 1, finished: true, questions: [{ id: 'q1', track: 'DECK_OIC_NW', questionText: 'Fixture question', options: ['A', 'B'], correctAnswerIndex: 1 }], answers: { q1: { selectedIndex: 0, isCorrect: false } } }
+    rows.set(userA + ':audit-1', snapshot) // Historical archive made by an earlier app release.
     let response = await request(userA, { action: 'write-session', sessionId: 'audit-1', snapshot, userId: userB })
-    assert.equal(response.status, 200)
+    assert.equal(response.status, 410)
     assert.ok(rows.has(userA + ':audit-1'))
     assert.equal(rows.has(userB + ':audit-1'), false)
     response = await request(userB, { action: 'read-session', sessionId: 'audit-1', userId: userA })
@@ -78,17 +65,15 @@ Deno.test('saved-data service scopes recovery and audits, preserves expired-owne
     assert.equal((await response.json()).snapshot, null, 'Expired ownership cannot open paid content')
     assert.ok(rows.has(userA + ':audit-1'), 'Denied reads do not delete the archive')
     response = await request(userA, { action: 'write-session', sessionId: 'audit-2', snapshot: { ...snapshot, sessionId: 'audit-2' } })
-    assert.equal(response.status, 200, 'An owner can back up offline work after expiry without granting read access')
-    historical = false
+    assert.equal(response.status, 410, 'No user can create new remote archives after retirement')
     response = await request(userB, { action: 'write-session', sessionId: 'audit-3', snapshot: { ...snapshot, sessionId: 'audit-3' } })
-    assert.equal(response.status, 403)
+    assert.equal(response.status, 410)
     response = await request(userA, { action: 'recover-saved', userId: userB })
-    assert.equal(response.status, 403, 'Never-licensed accounts cannot create recovery writes')
-    historical = true
-    response = await request(userA, { action: 'recover-saved', userId: userB })
-    assert.equal(response.status, 200)
-    const rpc = calls.findLast(call => call.url.pathname.endsWith('/rpc/recover_learning_progress_collections'))
-    assert.equal(rpc?.body.p_user_id, userA)
+    assert.equal(response.status, 426, 'Old recovery calls must upgrade without accessing cloud data')
+    response = await request(userA, { action: 'recover-saved', cloud_policy: 'bookmarks-only-v1', userId: userB })
+    assert.equal(response.status, 410, 'Updated clients cannot resurrect historical non-bookmark progress')
+    assert.equal(calls.some(call => call.url.pathname.endsWith('/rpc/recover_learning_progress_collections')), false)
+    assert.equal(rows.size, 1, 'No retired archive upload altered stored historical rows')
     const count = calls.length
     response = await request(userA, { action: 'read-session', sessionId: 'audit-1' }, true)
     assert.equal(response.status, 401)
