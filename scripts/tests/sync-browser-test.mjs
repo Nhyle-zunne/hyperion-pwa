@@ -20,19 +20,12 @@ try {
   await page.goto(process.env.HYPERION_RECOVERY_TEST_URL)
   await page.waitForFunction(() => window.syncFixture?.calls.some(c => c.action === 'read'))
   const ids = await page.evaluate(() => window.syncFixture.seed('batch-', 23))
-  await page.evaluate(ids => { window.syncFixture.pause(); window.firstUpload = window.syncFixture.upload(ids.slice(0, 10)) }, ids)
-  await page.waitForFunction(() => window.syncFixture.calls.some(c => c.action.startsWith('write-session')))
-  await page.evaluate(ids => {
-    window.secondUpload = window.syncFixture.upload(ids.slice(10, 18))
-    window.thirdUpload = window.syncFixture.upload(ids.slice(18))
-    window.syncFixture.release()
-  }, ids)
-  await page.evaluate(() => Promise.all([window.firstUpload, window.secondUpload, window.thirdUpload]))
-  assert.equal(await page.evaluate(ids => ids.filter(id => localStorage.getItem(`fixture-archive:${window.syncFixture.users.a}:${id}`)).length, ids), 23, 'Queued sync requests must union every ID')
-  assert.equal(await page.evaluate(() => window.syncFixture.calls.filter(c => c.action === 'write-sessions').length), 3, '23 archives should use three bounded writes')
-  const writes = await page.evaluate(() => window.syncFixture.calls.filter(c => c.action.startsWith('write-session')).length)
   await page.evaluate(ids => window.syncFixture.upload(ids), ids)
-  assert.equal(await page.evaluate(() => window.syncFixture.calls.filter(c => c.action.startsWith('write-session')).length), writes, 'Unchanged archives send no new writes')
+  assert.equal(await page.evaluate(async ids => (await Promise.all(ids.map(id => window.syncFixture.local(id)))).filter(Boolean).length, ids), 23, 'All encrypted session archives stay on-device')
+  const writes = await page.evaluate(() => window.syncFixture.calls.filter(c => c.action.startsWith('write-session')).length)
+  assert.equal(writes, 0, 'New archives must not generate Supabase requests')
+  await page.evaluate(ids => window.syncFixture.upload(ids), ids)
+  assert.equal(await page.evaluate(() => window.syncFixture.calls.filter(c => c.action.startsWith('write-session')).length), 0, 'Repeated session saves stay local')
 
   await page.evaluate(() => window.syncFixture.seedCloud('downloaded'))
   await page.evaluate(() => Promise.all([window.syncFixture.download('downloaded'), window.syncFixture.download('downloaded')]))
@@ -42,11 +35,11 @@ try {
 
   const retryIds = await page.evaluate(() => window.syncFixture.seed('retry-', 3))
   await page.evaluate(async ids => { localStorage.setItem('fixture-archive-error', '400'); await window.syncFixture.upload(ids); await window.syncFixture.upload(ids) }, retryIds)
-  assert.equal(await page.evaluate(() => window.syncFixture.calls.filter(c => c.action === 'write-sessions').length), 4)
+  assert.equal(await page.evaluate(() => window.syncFixture.calls.filter(c => c.action === 'write-sessions').length), 0)
   assert.equal(await page.evaluate(async ids => (await Promise.all(ids.map(id => window.syncFixture.local(id)))).filter(Boolean).length, retryIds), 3)
   await page.clock.fastForward(901000)
   await page.evaluate(async ids => { localStorage.removeItem('fixture-archive-error'); await window.syncFixture.upload(ids) }, retryIds)
-  assert.equal(await page.evaluate(ids => ids.filter(id => localStorage.getItem(`fixture-archive:${window.syncFixture.users.a}:${id}`)).length, retryIds), 3)
+  assert.equal(await page.evaluate(() => window.syncFixture.calls.filter(c => c.action === 'write-sessions').length), 0, 'Backend recovery does not restart retired uploads')
 
   const recoveries = await page.evaluate(() => window.syncFixture.calls.filter(c => c.action === 'recover-saved').length)
   await page.evaluate(() => { for (let i = 0; i < 8; i++) window.dispatchEvent(new Event('online')) })
@@ -83,11 +76,9 @@ try {
     await page.waitForTimeout(100)
   }
   const privateId = (await page.evaluate(() => window.syncFixture.seed('owner-private-', 1)))[0]
-  await page.evaluate(id => { window.syncFixture.pause(); window.lateUpload = window.syncFixture.upload([id]) }, privateId)
-  await page.waitForFunction(id => window.syncFixture.calls.some(c => c.action === 'write-sessions' && c.sessionIds?.includes(id)), privateId)
+  await page.evaluate(id => window.syncFixture.upload([id]), privateId)
   await page.evaluate(() => window.syncFixture.switchUser(window.syncFixture.users.b))
   await page.waitForFunction(() => localStorage.getItem('hyperion-progress-owner') === window.syncFixture.users.b)
-  await page.evaluate(async () => { window.syncFixture.release(); await window.lateUpload })
   assert.equal(await page.evaluate(id => localStorage.getItem(`hyperion-archive-synced:${window.syncFixture.users.a}:${id}`), privateId), null)
   assert.equal(await page.evaluate(id => localStorage.getItem(`fixture-archive:${window.syncFixture.users.b}:${id}`), privateId), null)
   // IndexedDB is the local source of truth. Saving the *same* draft twice
@@ -107,5 +98,5 @@ try {
   assert.equal(savedDraft.finished, false, 'Draft remains locally resumable')
 
   assert.deepEqual(external, [], 'Synthetic browser tests must not contact production services')
-  console.log('PASS: coalesced archive unions, three writes for 23 archives, no-op downloads, retry preservation, versioned recovery and bounded restore retries.')
+  console.log('PASS: local-only archives, legacy cloud reads, account isolation, versioned recovery and bounded restore retries.')
 } finally { await browser.close() }

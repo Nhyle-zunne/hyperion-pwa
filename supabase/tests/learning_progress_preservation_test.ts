@@ -18,6 +18,7 @@ Deno.test('saved-data service scopes recovery and audits, preserves expired-owne
   Deno.env.set('SUPABASE_ANON_KEY', 'fixture-anon')
   Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'fixture-service')
   Deno.env.set('ADMIN_EMAILS', '')
+  Deno.env.set('ENABLE_LEGACY_CLOUD_SESSION_WRITES', 'true')
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
@@ -82,6 +83,9 @@ Deno.test('saved-data service scopes recovery and audits, preserves expired-owne
     response = await request(userB, { action: 'write-session', sessionId: 'audit-3', snapshot: { ...snapshot, sessionId: 'audit-3' } })
     assert.equal(response.status, 403)
     response = await request(userA, { action: 'recover-saved', userId: userB })
+    assert.equal(response.status, 403, 'Never-licensed accounts cannot create recovery writes')
+    historical = true
+    response = await request(userA, { action: 'recover-saved', userId: userB })
     assert.equal(response.status, 200)
     const rpc = calls.findLast(call => call.url.pathname.endsWith('/rpc/recover_learning_progress_collections'))
     assert.equal(rpc?.body.p_user_id, userA)
@@ -92,5 +96,6 @@ Deno.test('saved-data service scopes recovery and audits, preserves expired-owne
   } finally {
     globalThis.fetch = originalFetch
     Object.assign(Deno, { serve: originalServe })
+    Deno.env.delete('ENABLE_LEGACY_CLOUD_SESSION_WRITES')
   }
 })

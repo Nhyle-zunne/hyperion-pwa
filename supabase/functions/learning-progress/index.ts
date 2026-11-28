@@ -451,6 +451,18 @@ Deno.serve(async req => {
     return json(req, { error: 'Invalid request.' }, 400)
   }
 
+  // Complete question-and-answer session audits are now local encrypted saves.
+  // Reject old-client uploads explicitly rather than returning a false cloud
+  // backup acknowledgement. An operator-only rollout override permits safe
+  // rollback while historical remote archives remain readable.
+  if ((body.action === 'write-session' || body.action === 'write-sessions') &&
+      Deno.env.get('ENABLE_LEGACY_CLOUD_SESSION_WRITES') !== 'true') {
+    return json(req, {
+      error: 'Cloud session archives are discontinued. The encrypted local copy remains available.',
+      local_only: true
+    }, 410)
+  }
+
   // Use a private single-statement conditional UPSERT. Existing, byte-identical
   // JSONB archives never execute UPDATE triggers, reducing repeated disk I/O.
   // A legacy function deployment may not yet have this RPC; retain the
@@ -561,6 +573,10 @@ Deno.serve(async req => {
   }
 
   if (body.action === 'recover-saved') {
+    let owned: Set<TrackId>
+    try { owned = await loadStorageTracks(admin, user) }
+    catch { return json(req, { error: 'Progress recovery ownership could not be verified.' }, 503) }
+    if (owned.size === 0) return json(req, { error: 'Cloud progress requires a licensed or historically licensed track.' }, 403)
     const { data, error } = await admin.rpc('recover_learning_progress_collections', { p_user_id: user.id, p_apply: true })
     if (error) return json(req, { error: 'Saved-data recovery is not available yet. Existing data has not been changed.' }, 503)
     progressRowCache.delete(user.id)
@@ -724,6 +740,13 @@ Deno.serve(async req => {
         allowedTracks = await loadStorageTracks(admin, user)
       } catch {
         return json(req, { error: 'Current license access could not be verified.' }, 503)
+      }
+
+      // Android may submit progress immediately after free sign-in. Keep its
+      // on-device data, but never create a Supabase study row for an account
+      // without current or historical paid ownership.
+      if (allowedTracks.size === 0) {
+        return json(req, { error: 'Cloud progress requires a licensed or historically licensed track.' }, 403)
       }
 
       const sanitized = await sanitizeSnapshot(client, body.data, allowedTracks)

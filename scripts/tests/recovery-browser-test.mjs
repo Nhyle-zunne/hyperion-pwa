@@ -111,7 +111,14 @@ try {
   await page.getByRole('heading', { name: 'Results', exact: true }).waitFor()
   const sessionId = await page.evaluate(() => window.recoveryFixture.finished()[0].id)
   await page.evaluate(id => window.recoveryFixture.delayedAutosave(id), sessionId)
-  await page.waitForFunction(id => JSON.parse(localStorage.getItem(`fixture-archive:${window.recoveryFixture.users.a}:${id}`) || 'null')?.finished === true, sessionId)
+  await page.waitForFunction(async id => (await window.recoveryFixture.localArchive(id))?.finished === true, sessionId)
+  assert.equal(await page.evaluate(() => window.recoveryFixture.calls.filter(c => c.action === 'write-session' || c.action === 'write-sessions').length), 0, 'Completing a session does not create a new cloud archive')
+  // Seed an archive from an older PWA build to exercise retained historical
+  // cloud reads after clearing the new, local-only encrypted snapshot.
+  await page.evaluate(async id => {
+    const snapshot = await window.recoveryFixture.localArchive(id)
+    localStorage.setItem(`fixture-archive:${window.recoveryFixture.users.a}:${id}`, JSON.stringify(snapshot))
+  }, sessionId)
   await page.getByRole('banner', { name: 'Question navigation' }).getByRole('button', { name: 'Back to Bookmarks', exact: true }).click()
   await page.getByRole('heading', { name: 'Bookmarked Questions', exact: true }).waitFor()
   await page.getByRole('link', { name: 'History fixture', exact: true }).click()
@@ -321,8 +328,8 @@ try {
   await page.evaluate(()=>window.recoveryFixture.license(true))
   assert.equal(await page.evaluate(id=>window.recoveryFixture.resumePaid(id),expiringId),true)
   assert.equal(await page.evaluate(()=>window.recoveryFixture.practice().answers['recovery-fixture-1'].selectedIndex),0)
-  // A backend rejecting the archive API must not receive one failed request per
-  // archive on every save. Pending encrypted snapshots survive and retry later.
+  // New encrypted session archives must remain local, even if the old backend
+  // archive endpoint is unavailable. Historical archives stay readable.
   await page.clock.fastForward(901000)
   const retryIds = await page.evaluate(() => window.recoveryFixture.seedRetryArchives())
   const failedRetryWrites = await page.evaluate(async ids => {
@@ -331,16 +338,9 @@ try {
     return window.recoveryFixture.calls.filter(c=>c.action==='write-sessions'&&c.sessionIds?.some(id=>ids.includes(id))).length
   }, retryIds)
   await page.evaluate(async ids => { await window.recoveryFixture.syncRetryArchives(ids); await window.recoveryFixture.syncRetryArchives(ids) }, retryIds)
-  assert.equal(await page.evaluate(ids=>window.recoveryFixture.calls.filter(c=>c.action==='write-sessions'&&c.sessionIds?.some(id=>ids.includes(id))).length,retryIds),failedRetryWrites,'Unsupported backend pauses repeated archive attempts')
-  assert.ok(failedRetryWrites<=1,'One failure pauses the whole archive batch')
-  assert.equal(await page.evaluate(async ids => (await Promise.all(ids.map(id => window.recoveryFixture.localArchive(id)))).filter(Boolean).length, retryIds), 3, 'Failed sync preserves every local archive')
-  await page.clock.fastForward(901000)
-  await page.evaluate(async ids => {
-    localStorage.removeItem('fixture-archive-error')
-    await window.recoveryFixture.syncRetryArchives(ids)
-  }, retryIds)
-  await page.waitForFunction(ids => ids.every(id => localStorage.getItem(`fixture-archive:${localStorage.getItem('hyperion-progress-owner')}:${id}`)), retryIds)
-  assert.equal(await page.evaluate(ids => ids.filter(id => localStorage.getItem(`fixture-archive:${localStorage.getItem('hyperion-progress-owner')}:${id}`)).length, retryIds), 3, 'All pending archives sync after backoff when the backend recovers')
+  assert.equal(failedRetryWrites, 0, 'Retired archive uploads make no backend requests')
+  assert.equal(await page.evaluate(async ids => (await Promise.all(ids.map(id => window.recoveryFixture.localArchive(id)))).filter(Boolean).length, retryIds), 3, 'Local encrypted archives survive backend failures')
+  await page.evaluate(() => localStorage.removeItem('fixture-archive-error'))
   const purchaseClose = page.getByRole('button', { name: 'Close purchase dialog', exact: true })
   if (await purchaseClose.isVisible()) await purchaseClose.click()
   const declineResume = page.getByRole('button', { name: 'NOT NOW', exact: true })

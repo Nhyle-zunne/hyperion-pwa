@@ -1,5 +1,11 @@
 # Saved study data preservation and recovery
 
+## Current cloud-storage policy (November 2026)
+
+Licensed and historically licensed accounts keep a single, owner-bound current progress backup in Supabase, including bookmarks, mistakes, and resumable progress summaries. New complete question-and-answer session archives remain encrypted in local IndexedDB and are no longer uploaded. The Android reviewer continues to keep its local data, and never-licensed free accounts no longer create cloud study-progress records. Account, licensing, and entitlement records are unaffected.
+
+The migration `supabase/migrations/20261129090000_stop_future_progress_revisions.sql` stops adding full historical progress revisions while retaining the current-row bookmark/mistake merge and tombstone protections. Previously stored revisions and session archives are **not deleted**; authenticated users with permitted question access can still retrieve their older cloud archives. Recovery from surviving historical revisions is retained for previously licensed owners. No existing storage is reclaimed by this deployment; that requires a separately approved, backup-verified production cleanup. The historic procedures below describe the previous archival policy and remain relevant when diagnosing old records.
+
 This release preserves the existing local storage keys, encrypted stores and encryption keys. License changes control access; they do not delete bookmarks, mistakes, saved-session metadata, audits or downloaded packs. Initial hydration cannot persist a premature empty collection. Local mutations create encrypted, owner-bound recovery copies. Legacy plaintext collection copies are encrypted into recovery storage before plaintext is removed. Explicit remove/clear and redeemed-mistake tombstones remain authoritative.
 
 Same-account sync merges saved collections and explicit tombstones rather than treating an omitted item as a deletion. Offline edits remain on the device and upload after authenticated reconnection; first-time sign-in cannot occur offline. Signed offline license expiry still applies to opening paid question content. Historical purchase ownership permits backing up previously saved study data after expiry; reading/studying paid questions still requires current access. No other user's data is merged into an account.

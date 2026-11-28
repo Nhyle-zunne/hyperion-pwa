@@ -59,13 +59,12 @@ try{
  assert.equal(await page.evaluate(()=>window.syncFixture.history().savedSessions.some(x=>x.id==='cloud-resume')),false,'Renewal respects an explicitly discarded known session')
  assert.ok(await page.evaluate(()=>window.syncFixture.history().savedSessions.find(x=>x.id==='cloud-soft-deleted')?.deletedAt),'Renewal preserves local soft-deletion markers')
 
- // Revocation midway through a batch leaves pending local snapshots intact.
+ // Revocation leaves encrypted local snapshots intact without remote archive uploads.
  const revokeIds=await page.evaluate(()=>window.syncFixture.seed('revoke-',23))
  const beforeBatch=await page.evaluate(()=>window.syncFixture.calls.filter(x=>x.action==='write-sessions').length)
- await page.evaluate(ids=>{window.syncFixture.pause();window.pending=window.syncFixture.upload(ids)},revokeIds)
- await page.waitForFunction(n=>window.syncFixture.calls.filter(x=>x.action==='write-sessions').length>n,beforeBatch)
- await page.evaluate(async()=>{window.syncFixture.license(false);window.syncFixture.release();await window.pending})
- assert.equal(await page.evaluate(()=>window.syncFixture.calls.filter(x=>x.action==='write-sessions').length),beforeBatch+1,'No further batches start after revocation')
+ await page.evaluate(ids=>window.syncFixture.upload(ids),revokeIds)
+ await page.evaluate(()=>window.syncFixture.license(false))
+ assert.equal(await page.evaluate(()=>window.syncFixture.calls.filter(x=>x.action==='write-sessions').length),beforeBatch,'New archives must remain local even before revocation')
  assert.equal(await page.evaluate(id=>localStorage.getItem('hyperion-archive-synced:'+window.syncFixture.users.a+':'+id),revokeIds[0]),null,'Revoked in-flight batch cannot acknowledge pending work')
  assert.equal(await page.evaluate(async ids=>(await Promise.all(ids.map(id=>window.syncFixture.local(id)))).filter(Boolean).length,revokeIds),23)
  const callsBeforeSwitch=await page.evaluate(()=>window.syncFixture.calls.length)
