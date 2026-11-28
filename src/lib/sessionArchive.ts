@@ -3,8 +3,9 @@ import { canSyncCloudProgress, captureCloudProgressAccess } from './cloudProgres
 import type { SavedQuestionContext } from './savedQuestionSets'
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import type { Question, TrackId, UserAnswer } from '../types/question'
-import { supabase } from './supabase'
+import { supabase, supabaseUrl, supabaseAnonKey } from './supabase'
 import { archiveBatches, archiveBatchAcknowledged } from './sessionArchiveBatch'
+import { invokeCompressedProgressWrite } from './progressUploadTransport'
 import { decryptJsonPayload, encryptJsonPayload } from './jsonPayloadCrypto.mjs'
 
 export type ArchivedSessionMode = 'PRACTICE' | 'DRILL' | 'MOCK'
@@ -334,10 +335,15 @@ async function syncArchivePass(userId: string, ids: string[]): Promise<void> {
   const flushUploads = async (): Promise<boolean> => {
     if (localStorage.getItem('hyperion-progress-owner') !== userId || !hasAccess()) return false
     if (!uploads.length) return true
-    const response = await supabase!.functions.invoke('learning-progress', {
-      headers: { Authorization: `Bearer ${session.access_token}` },
-      body: { action: 'write-sessions', sessions: uploads.map(({ sessionId, snapshot }) => ({ sessionId, snapshot })) }
-    })
+    const response = await invokeCompressedProgressWrite(
+      { action: 'write-sessions', sessions: uploads.map(({ sessionId, snapshot }) => ({ sessionId, snapshot })) },
+      session.access_token,
+      () => localStorage.getItem('hyperion-progress-owner') === userId && hasAccess(),
+      (body, token) => supabase!.functions.invoke('learning-progress', {
+        headers: { Authorization: `Bearer ${token}` }, body
+      }),
+      { url: supabaseUrl, anonKey: supabaseAnonKey }
+    )
     if (localStorage.getItem('hyperion-progress-owner') !== userId || !hasAccess()) return false
     if (response.error || !archiveBatchAcknowledged(response.data, uploads.map(item => item.sessionId))) {
       deferArchiveSync(userId, (response.error as { context?: { status?: number } } | null)?.context?.status)
