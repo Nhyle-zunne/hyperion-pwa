@@ -333,10 +333,9 @@ async function sanitizeSnapshot(
 
   const snapshot = JSON.parse(JSON.stringify(input)) as JsonRecord
   const storage = snapshot.storage as JsonRecord
-  if (typeof storage['hyperion-mastered'] === 'string') {
-    const marks = JSON.parse(storage['hyperion-mastered']) as { track_id: TrackId }[]
-    storage['hyperion-mastered'] = JSON.stringify(marks.filter(mark => allowedTracks.has(mark.track_id)))
-  }
+  // Mastery stores account-private question IDs, not question content. Preserve
+  // all tracks, including expired historical purchases, so a read + write from
+  // a still-licensed device cannot erase an older track's marks or unmarks.
   const collections = new Map<string, { persisted: JsonRecord; state: JsonRecord; items: unknown[]; keep: Set<number> }>()
   const bookmarkItems: ProgressQuestionCandidate[] = []
   const vaultItems: ProgressQuestionCandidate[] = []

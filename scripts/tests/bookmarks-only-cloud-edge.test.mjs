@@ -9,7 +9,7 @@ const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.Modu
 const userId = '11111111-1111-4111-8111-111111111111'
 const token = 'fixture.' + Buffer.from(JSON.stringify({ role: 'authenticated', sub: userId, exp: Date.now() / 1000 + 600 })).toString('base64url') + '.fixture'
 
-function setup({ paid = false, row = null } = {}) {
+function setup({ paid = false, current = paid, row = null } = {}) {
   let handler
   const calls = []
   const records = []
@@ -34,7 +34,7 @@ function setup({ paid = false, row = null } = {}) {
     console,
     require: name => {
       if (name === 'npm:@supabase/supabase-js@2') return { createClient: () => admin }
-      if (name.endsWith('/activePaidEntitlements.ts')) return { loadActivePaidEntitlements: async () => paid ? [{ track_id: 'DECK_OIC_NW' }] : [] }
+      if (name.endsWith('/activePaidEntitlements.ts')) return { loadActivePaidEntitlements: async () => current ? [{ track_id: 'DECK_OIC_NW' }] : [] }
       throw new Error('Unexpected import ' + name)
     }, exports: {}
   }
@@ -80,10 +80,22 @@ test('upgraded clients read compact mastery and old bookmark-only clients ignore
   const { send } = setup({ paid: true, row })
   const next = await send({ action: 'read', cloud_policy: 'bookmarks-mastery-v1' })
   assert.equal(next.status, 200)
-  assert.deepEqual(JSON.parse((await next.json()).data.storage['hyperion-mastered']), JSON.parse(mastered).slice(0, 1), 'unlicensed tracks are not shared')
+  assert.deepEqual(JSON.parse((await next.json()).data.storage['hyperion-mastered']), JSON.parse(mastered), 'all existing owned marks must remain visible for merging')
   const previous = await send({ action: 'read', cloud_policy: 'bookmarks-only-v1' })
   assert.equal(previous.status, 200)
   assert.equal((await previous.json()).data.storage['hyperion-mastered'], undefined)
+})
+
+test('historically paid user retains past-track mastery when only another track is currently licensed', async () => {
+  const marks = JSON.stringify([
+    { track_id: 'DECK_OIC_NW', question_id: 'D-F1-C1-014', mastered: true, changed_at_ms: 100 },
+    { track_id: 'GMDSS_GOC', question_id: 'G-C1-P1-006', mastered: false, changed_at_ms: 101 }
+  ])
+  const row = { data: { version: 1, storage: { 'hyperion-mastered': marks } }, updated_at: '2026-11-29T00:00:00Z' }
+  const { send } = setup({ paid: true, current: false, row })
+  const read = await send({ action: 'read', cloud_policy: 'bookmarks-mastery-v1' })
+  assert.equal(read.status, 200)
+  assert.deepEqual(JSON.parse((await read.json()).data.storage['hyperion-mastered']), JSON.parse(marks))
 })
 
 test('paid upgraded client writes canonical marks but never local or free fallback IDs', async () => {
