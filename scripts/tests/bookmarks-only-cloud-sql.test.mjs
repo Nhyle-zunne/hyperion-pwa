@@ -52,7 +52,7 @@ try {
   }]), /Invalid progress deletion marker/)
   assert.equal((await db.query("select data ? 'activeSession' as has_session from public.user_learning_progress where user_id=$1", [owner])).rows[0].has_session, true)
 
-  await db.exec(await readFile(new URL('20261128213809_permit_mastery_cloud.sql', migrations), 'utf8'))
+  await db.exec(await readFile(new URL('20261128220700_permit_mastery_cloud.sql', migrations), 'utf8'))
   const withMastery = { ...full, savedAt: 5, storage: { ...full.storage, 'hyperion-mastered': mastered } }
   await db.query('update public.user_learning_progress set data=$2 where user_id=$1', [owner, withMastery])
   assert.deepEqual(Object.keys((await get()).storage).sort(), ['hyperion-bookmarks', 'hyperion-mastered', 'hyperion-progress-deletions'])
