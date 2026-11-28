@@ -3,3 +3,4 @@ export type CloudMasteryMark = { track_id: TrackId; question_id: string; mastere
 export function isCloudMasteryMark(mark: unknown): mark is CloudMasteryMark
 export function mergeCloudMasteryMarks(local: CloudMasteryMark[], remote: CloudMasteryMark[]): CloudMasteryMark[]
 export function serializeCloudMastery(marks: CloudMasteryMark[]): string
+export function isMasteryCloudCapacityError(error: unknown): boolean

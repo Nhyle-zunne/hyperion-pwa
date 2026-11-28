@@ -36,3 +36,7 @@ export function serializeCloudMastery(marks) {
   if (value.length > 262144 || JSON.parse(value).length > 3000) throw new Error('Mastery cloud capacity reached; marks remain safely stored on this device.')
   return value
 }
+
+export function isMasteryCloudCapacityError(error) {
+  return error instanceof Error && error.message.startsWith('Mastery cloud capacity reached;')
+}
