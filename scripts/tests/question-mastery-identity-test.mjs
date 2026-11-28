@@ -29,5 +29,7 @@ assert.equal(gmdss[0].canonicalQuestionId, 'G-C1-P1-001')
 console.log('PASS: all reviewer tracks emit the shared mastery IDs and retain existing session IDs')
 
 const legacyEdge = await readFile(new URL('../../supabase/functions/question-bank/index.ts', import.meta.url), 'utf8')
+assert.match(legacyEdge, /let body:[^\n]*includeCanonicalIds\?: boolean/,
+  'Direct Edge request typing includes the opt-in canonical-ID field used by the mastered-question client')
 assert.match(legacyEdge, /allQuestions\.push\(\.\.\.questionsForDelivery\(assetPath, text, freeOnly, body\.includeCanonicalIds === true\)\)/,
   'Direct Edge question delivery honors canonical-ID requests when GitHub Worker mode is disabled')
