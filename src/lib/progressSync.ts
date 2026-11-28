@@ -4,6 +4,7 @@ import { canSyncCloudProgress } from './cloudProgressAccess'
 import type { SavedQuestionContext } from './savedQuestionSets'
 import { syncSessionArchives, claimLocalSessionSnapshots } from './sessionArchive'
 import { flushArchiveImmediately, SESSION_ARCHIVE_CLOUD_BATCH_MS } from './sessionArchiveBatch'
+import { progressReadBody, resolveProgressRead, type ProgressReadCache } from './progressConditionalRead.mjs'
 import { ProgressRequestPolicy } from './progressRequestPolicy'
 import type { Question, TrackId, UserAnswer } from '../types/question'
 import type { SessionMode } from '../stores/historyStore'
@@ -90,6 +91,7 @@ let currentGeneration = 0
 let cloudUpdatedAt: string | null = null
 let cloudVersionLoaded = false
 let cloudSnapshot: LearningProgressSnapshot | null = null
+let previousVerifiedRead: ProgressReadCache<LearningProgressSnapshot> | null = null
 let lastUploadAt = 0
 let uploadInFlight = false
 const MIN_UPLOAD_INTERVAL_MS = 300_000
@@ -1149,17 +1151,36 @@ async function initializeUserInternal(userId: string, force: boolean, epoch: num
     await recoverCloudCollections(userId, sessionData.session.access_token)
     if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
     if (!canSyncCloudProgress(userId) || epoch !== authEpoch) return
+    const cachedRead = previousVerifiedRead?.userId === userId ? previousVerifiedRead : null
     let { data, error } = await supabase.functions.invoke('learning-progress', {
-      headers: { Authorization: `Bearer ${sessionData.session.access_token}` }, body: { action: 'read' }
+      headers: { Authorization: `Bearer ${sessionData.session.access_token}` }, body: progressReadBody(cachedRead, userId)
     })
     if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
     if (error) throw error
+    const conditional = resolveProgressRead(data, cachedRead, userId)
+    if (conditional.retryFull) {
+      const full = await supabase.functions.invoke('learning-progress', {
+        headers: { Authorization: `Bearer ${sessionData.session.access_token}` }, body: { action: 'read' }
+      })
+      if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
+      if (full.error || full.data?.not_modified === true) throw full.error || new Error('Full progress read was not returned.')
+      data = full.data
+    } else {
+      data = conditional.data
+    }
     if (!data?.data && await recoverCloudCollections(userId, sessionData.session.access_token, true)) {
       if (generation !== currentGeneration || epoch !== authEpoch || !canSyncCloudProgress(userId)) return
       const reread = await supabase.functions.invoke('learning-progress', { headers: { Authorization: `Bearer ${sessionData.session.access_token}` }, body: { action: 'read' } })
       if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
       if (reread.error) throw reread.error
       data = reread.data
+    }
+    if (data?.data && isSnapshot(data.data) && typeof data.snapshot_hash === 'string' &&
+        /^[a-f0-9]{64}$/.test(data.snapshot_hash)) {
+      previousVerifiedRead = { userId, snapshot: structuredClone(data.data), hash: data.snapshot_hash,
+        updatedAt: typeof data.updated_at === 'string' ? data.updated_at : null }
+    } else {
+      previousVerifiedRead = null
     }
     row = data?.data && isSnapshot(data.data)
       ? { data: data.data as LearningProgressSnapshot, updated_at: typeof data.updated_at === 'string' ? data.updated_at : '' }
@@ -1420,6 +1441,7 @@ export function startLearningProgressSync(): () => void {
     const nextIdentity = session?.user?.id ?? null
     if (authIdentity !== nextIdentity) {
       authIdentity = nextIdentity
+      previousVerifiedRead = null
       setLocalProgressIdentity(nextIdentity)
       authEpoch++
       currentGeneration++
@@ -1488,6 +1510,7 @@ export function startLearningProgressSync(): () => void {
     lastUploadedUserId = null
     lastUploadedSignature = null
     cloudSnapshot = null
+    previousVerifiedRead = null
     cloudVersionLoaded = false
     lastUploadAt = 0
     window.removeEventListener('online', onOnline)
