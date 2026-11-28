@@ -35,9 +35,11 @@ export function projectBookmarkSnapshot(snapshot) {
 
 // The legacy bookmark-merging routine only understands its historical storage
 // keys; restore the local mastery sidecar after it has merged bookmark rows.
-export function projectBookmarkUploadWithMastery(local, mergedBookmarks) {
+export function projectBookmarkUploadWithMastery(local, mergedBookmarks, remote = null) {
   const upload = projectBookmarkSnapshot(mergedBookmarks)
-  upload.storage[MASTERY_KEY] = local?.storage?.[MASTERY_KEY] ?? null
+  // If local mastery exceeds cloud capacity, keep the last verified remote
+  // snapshot intact without creating a spurious server-side revision.
+  upload.storage[MASTERY_KEY] = local?.storage?.[MASTERY_KEY] ?? remote?.storage?.[MASTERY_KEY] ?? null
   return upload
 }
 

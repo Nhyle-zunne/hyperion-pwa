@@ -106,6 +106,7 @@ let legacyReconcileTimer: ReturnType<typeof setTimeout> | null = null
 let legacyReconcileInFlight = false
 let lastLegacyReconcile: { owner: string; signature: string } | null = null
 let legacyReconcileRetryAt = 0
+let legacyReconcileFailures = 0
 
 function scheduleLegacyMasteryReconcile(owner: string) {
   if (legacyReconcileTimer) clearTimeout(legacyReconcileTimer)
@@ -124,11 +125,13 @@ function scheduleLegacyMasteryReconcile(owner: string) {
     legacyReconcileInFlight = true
     void reconcileLegacyPaidMastery(owner).then(() => {
       legacyReconcileRetryAt = 0
+      legacyReconcileFailures = 0
     }).catch(() => {
       // Retain local marks and retry after a bounded pause while still online.
       // A transient network error must not suppress this legacy batch forever.
       lastLegacyReconcile = null
-      legacyReconcileRetryAt = Date.now() + 60_000
+      legacyReconcileFailures = Math.min(legacyReconcileFailures + 1, 6)
+      legacyReconcileRetryAt = Date.now() + Math.min(1_800_000, 60_000 * 2 ** (legacyReconcileFailures - 1))
     }).finally(() => {
       legacyReconcileInFlight = false
       if (activeUserId === owner) scheduleLegacyMasteryReconcile(owner)
@@ -923,7 +926,7 @@ async function uploadSnapshot(): Promise<void> {
       const latestLocal = await withCloudMastery(userId, captureSnapshot())
       const snapshotToUpload = projectBookmarkUploadWithMastery(latestLocal, latestSnapshot
         ? mergeCloudBookmarks(latestLocal, latestSnapshot)
-        : latestLocal)
+        : latestLocal, latestSnapshot)
       if (!isCurrent()) return
       const { data: writeResult, error: writeError } = await invokeCompressedProgressWrite({
         action: 'write',
@@ -1391,6 +1394,7 @@ export function startLearningProgressSync(): () => void {
   const onOnline = () => {
     lastLegacyReconcile = null
     legacyReconcileRetryAt = 0
+    legacyReconcileFailures = 0
     // A cached offline lease cannot establish that a subscription was not revoked
     // while disconnected. Current signed verification precedes all cloud progress.
     useLicenseStore.setState({ cloudSyncVerified: false })

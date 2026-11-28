@@ -61,4 +61,9 @@ test('an existing bookmark snapshot cannot drop updated local mastery during upl
   assert.equal(upload.storage['hyperion-bookmarks'], 'merged-bookmarks')
   assert.equal(upload.storage['hyperion-mastered'], localMarks)
   assert.equal(projectBookmarkUploadWithMastery({ ...original, storage: { ...original.storage, 'hyperion-mastered': null } }, legacyMergedBookmarks).storage['hyperion-mastered'], null)
+  assert.equal(projectBookmarkUploadWithMastery(
+    { ...original, storage: { ...original.storage, 'hyperion-mastered': null } },
+    legacyMergedBookmarks,
+    { ...local, storage: { 'hyperion-mastered': localMarks } }
+  ).storage['hyperion-mastered'], localMarks)
 })
