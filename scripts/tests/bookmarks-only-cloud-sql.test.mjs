@@ -30,7 +30,7 @@ try {
   for (const file of baseline) await db.exec(await readFile(new URL(file, migrations), 'utf8'))
   await db.query('insert into auth.users(id) values($1)', [owner])
   await db.query('insert into public.user_learning_progress(user_id,data) values($1,$2)', [owner, full])
-  await db.exec(await readFile(new URL('20261129090000_enforce_bookmarks_only_cloud.sql', migrations), 'utf8'))
+  await db.exec(await readFile(new URL('20261128204725_enforce_bookmarks_only_cloud.sql', migrations), 'utf8'))
   await db.query('update public.user_learning_progress set data=$2 where user_id=$1', [owner, full])
 
   const get = async () => (await db.query('select data from public.user_learning_progress where user_id=$1', [owner])).rows[0].data

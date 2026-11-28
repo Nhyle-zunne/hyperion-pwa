@@ -1,6 +1,7 @@
 begin;
 set local lock_timeout = '5s';
 
+-- Production migration version 20261128204725.
 -- Clamp every privileged insert/update to bookmark data, including legacy
 -- incremental RPCs. This runs AFTER the existing bookmark-preservation trigger.
 -- Existing rows are not bulk-updated by this migration. Any subsequent
