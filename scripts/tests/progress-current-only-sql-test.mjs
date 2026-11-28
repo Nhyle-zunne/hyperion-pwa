@@ -15,7 +15,7 @@ const baseline = [
   '20261104030000_bound_future_progress_revisions.sql',
   '20261111174403_throttle_recovery_checkpoints.sql'
 ]
-const migration = new URL('20261129090000_stop_future_progress_revisions.sql', migrations)
+const migration = new URL('20261128195145_stop_future_progress_revisions.sql', migrations)
 const owner = '11111111-1111-4111-8111-111111111111'
 const other = '22222222-2222-4222-8222-222222222222'
 const bookmark = JSON.stringify({ version: 1, state: { items: [{ id: 'q1', savedAt: 100 }] } })
