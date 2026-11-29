@@ -43,6 +43,43 @@ try {
     }
     await rolePage.close()
   }
+  for (const guest of [false, true]) {
+    const deniedPage = await browser.newPage()
+    if (guest) await deniedPage.addInitScript(() => localStorage.setItem('fixture-guest', 'yes'))
+    await deniedPage.goto(process.env.HYPERION_RECOVERY_TEST_URL + '?section=admin-payments')
+    await deniedPage.getByRole('alert').filter({ hasText: 'Administrator access is required' }).waitFor()
+    assert.equal(await deniedPage.evaluate(() => window.accountFixtureCalls.filter(call => call.action.startsWith('admin-payment-review:')).length), 0, 'A customer or guest deep link never starts payment administration requests')
+    await deniedPage.close()
+  }
+  const paymentAdminPage = await browser.newPage()
+  await paymentAdminPage.addInitScript(() => localStorage.setItem('fixture-admin', 'yes'))
+  await paymentAdminPage.clock.install()
+  await paymentAdminPage.goto(process.env.HYPERION_RECOVERY_TEST_URL + '?section=admin-payments')
+  const paymentSwitch = paymentAdminPage.getByRole('switch', { name: 'Enable website purchases' })
+  await paymentSwitch.waitFor()
+  const listCount = () => paymentAdminPage.evaluate(() => window.accountFixtureCalls.filter(call => call.action === 'admin-payment-review:list').length)
+  assert.equal(await listCount(), 1, 'A signed administrator still performs a freshly authorized list request')
+  for (const status of [401, 403]) {
+    await paymentAdminPage.evaluate(value => localStorage.setItem('fixture-admin-reject-status', String(value)), status)
+    await paymentAdminPage.getByRole('button', { name: 'Refresh submissions', exact: true }).click()
+    await paymentAdminPage.getByRole('button', { name: 'Retry', exact: true }).waitFor()
+    const rejectedCount = await listCount()
+    await paymentAdminPage.clock.fastForward(240_001)
+    await paymentAdminPage.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    assert.equal(await listCount(), rejectedCount, 'Explicit authentication/role denial stops automatic retries despite a stale signed role')
+    await paymentAdminPage.evaluate(() => localStorage.removeItem('fixture-admin-reject-status'))
+    await paymentAdminPage.getByRole('button', { name: 'Retry', exact: true }).click()
+    await paymentSwitch.waitFor()
+    assert.equal(await listCount(), rejectedCount + 1, 'Manual retry can recover a freshly authorized administrator')
+    await paymentAdminPage.clock.fastForward(120_001)
+    await paymentAdminPage.waitForFunction(expected => window.accountFixtureCalls.filter(call => call.action === 'admin-payment-review:list').length === expected, rejectedCount + 2)
+  }
+  await paymentAdminPage.evaluate(() => window.switchFixtureAccount())
+  await paymentAdminPage.getByRole('alert').filter({ hasText: 'Administrator access is required' }).waitFor()
+  const switchedCount = await listCount()
+  await paymentAdminPage.clock.fastForward(240_001)
+  assert.equal(await listCount(), switchedCount, 'Changing account unmounts payment administration and its poller')
+  await paymentAdminPage.close()
   if (process.env.HYPERION_ADMIN_ROLE_ONLY === 'true') {
     console.log('PASS: signed-role discovery, cold arrival, revocation, owner switch and customer checkout without admin probes')
     await browser.close()

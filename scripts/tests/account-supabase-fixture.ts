@@ -230,6 +230,8 @@ export const supabase = {
         ], audit: [] }, error: null,
       }
       if (name === 'admin-payment-review') {
+        const rejectedStatus = Number(localStorage.getItem('fixture-admin-reject-status'))
+        if (rejectedStatus === 401 || rejectedStatus === 403) return { data: null, error: { context: { status: rejectedStatus }, message: 'Admin access denied' } }
         const isAdmin = localStorage.getItem('fixture-admin') === 'yes' && user.id === '11111111-1111-4111-8111-111111111111'
         if (request.body?.action === 'check-admin') return { data: { isAdmin }, error: null }
         if (!isAdmin) return { data: { error: 'Admin access denied' }, error: { message: 'Admin access denied' } }
