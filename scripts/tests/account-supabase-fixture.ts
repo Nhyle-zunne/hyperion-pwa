@@ -15,7 +15,7 @@ let user = {
 const fixtureOrders = () => user.id !== '11111111-1111-4111-8111-111111111111' ? [] : localStorage.getItem('fixture-large-history') === 'yes' ? Array.from({ length: 65 }, (_, index) => ({
   id: `00000000-0000-4000-8000-${String(999 - index).padStart(12, '0')}`,
   product_code: 'oic_nw', license_term: 'year', amount_php: 350,
-  status: index === 40 && localStorage.getItem('fixture-history-paid') !== 'yes' ? 'pending' : 'paid', payment_method: 'PayMongo Checkout',
+  status: index === 40 && localStorage.getItem('fixture-recent-confirmed') !== 'yes' ? 'pending' : 'paid', payment_method: 'PayMongo Checkout',
   payment_reference: `history-reference-${index}`, customer_note: `Saved purchase note ${index}`, checkout_batch_id: null,
   created_at: new Date(Number(localStorage.getItem('fixture-history-epoch')) - Math.floor(index / 3) * 1000).toISOString(),
 })) : localStorage.getItem('fixture-pending-orders') === 'yes' ? [
