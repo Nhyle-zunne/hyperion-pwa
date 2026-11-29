@@ -3,6 +3,7 @@ import { canSkipUnchangedGooglePlayWrite, type VerifiedEntitlement } from './noo
 
 const PACKAGE_NAME = 'com.nhyle.hyperionmaritime'
 const BATCH_SIZE = 20
+const ATTEMPT_WRITE_BATCH_SIZE = 4
 const ALLOWED_STATES = new Set([
   'SUBSCRIPTION_STATE_ACTIVE',
   'SUBSCRIPTION_STATE_IN_GRACE_PERIOD',
@@ -149,7 +150,7 @@ Deno.serve(async (req: Request) => {
   if (cronAuthorized !== true) return respond(401, { error: 'Unauthorized reconciliation request.' })
 
   const { data: links, error: linkQueryError } = await admin.from('google_play_purchase_links')
-    .select('id,user_id,purchase_token,purchase_token_sha256,subscription_state,status,product_ids,expires_at,last_verified_at')
+    .select('id,user_id,purchase_token,purchase_token_sha256,subscription_state,status,product_ids,expires_at,last_verified_at,last_reconciliation_attempt_at')
     .neq('subscription_state', 'SUBSCRIPTION_STATE_REPLACED')
     .order('last_reconciliation_attempt_at', { ascending: true })
     .order('id', { ascending: true })
@@ -177,14 +178,38 @@ Deno.serve(async (req: Request) => {
   }
 
   const stats = { processed: 0, verified: 0, revoked: 0, failed: 0, unchanged: 0 }
-  for (const link of links ?? []) {
+  const queue = links ?? []
+  let stampedIds: Set<string> | null = null
+  for (const [index, link] of queue.entries()) {
+    if (index % ATTEMPT_WRITE_BATCH_SIZE === 0) {
+      // Bound the number of links marked ahead of their Google verification.
+      const group = queue.slice(index, index + ATTEMPT_WRITE_BATCH_SIZE)
+      const unchangedLinks = group.map(row =>
+        `and(id.eq.${row.id},user_id.eq.${row.user_id},last_reconciliation_attempt_at.eq.${row.last_reconciliation_attempt_at})`
+      )
+      const { data, error } = await admin.from('google_play_purchase_links')
+        .update({ last_reconciliation_attempt_at: new Date().toISOString() })
+        .or(unchangedLinks.join(','))
+        .neq('subscription_state', 'SUBSCRIPTION_STATE_REPLACED')
+        .select('id')
+      stampedIds = error ? null : new Set((data ?? []).map(row => row.id))
+    }
+
     stats.processed++
     const attemptAt = new Date().toISOString()
-    const { error: attemptError } = await admin.from('google_play_purchase_links')
-      .update({ last_reconciliation_attempt_at: attemptAt })
-      .eq('id', link.id)
-      .eq('user_id', link.user_id)
-    if (attemptError) {
+    let stamped = stampedIds?.has(link.id) ?? false
+    if (stampedIds === null) {
+      // Isolate a failed batch write so healthy links can still proceed.
+      const { data, error } = await admin.from('google_play_purchase_links')
+        .update({ last_reconciliation_attempt_at: attemptAt })
+        .eq('id', link.id)
+        .eq('user_id', link.user_id)
+        .eq('last_reconciliation_attempt_at', link.last_reconciliation_attempt_at)
+        .neq('subscription_state', 'SUBSCRIPTION_STATE_REPLACED')
+        .select('id')
+      stamped = !error && data?.length === 1
+    }
+    if (!stamped) {
       stats.failed++
       continue
     }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import AdminNavigation from '../components/AdminNavigation'
+import { useAdminCheckoutAccess } from '../hooks/useAdminCheckoutAccess'
 import { supabase } from '../lib/supabase'
 import { withPageLoading } from '../lib/pageLoading'
 import TrackCategoryBadge from '../components/TrackCategoryBadge'
@@ -18,6 +19,30 @@ function safeAdminError(error: unknown, fallback: string) {
 }
 const names: Record<string,string> = { oic_nw:'Deck OIC-NW', gmdss:'GMDSS GOC', engine_ew:'Engine OIC-EW', deck_mgt:'Deck Management', engine_mgt:'Engine Management', all_access:'All-Access Bundle' }
 export default function AdminPaymentsScreen() {
+  const [userId, setUserId] = useState<string | undefined>()
+  const [authReady, setAuthReady] = useState(!supabase)
+  const access = useAdminCheckoutAccess(userId)
+  useEffect(() => {
+    if (!supabase) return
+    let active = true, authRevision = 0
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      authRevision++
+      if (active) { setUserId(session?.user.id); setAuthReady(true) }
+    })
+    const initialRevision = authRevision
+    void supabase.auth.getSession().then(({ data }) => {
+      if (active && authRevision === initialRevision) { setUserId(data.session?.user.id); setAuthReady(true) }
+    }).catch(() => {
+      if (active && authRevision === initialRevision) { setUserId(undefined); setAuthReady(true) }
+    })
+    return () => { active = false; subscription.unsubscribe() }
+  }, [])
+  if (!authReady || !access.checked) return <section className="screen"><p role="status">Checking administrator access…</p></section>
+  if (!access.allowed) return <section className="screen"><h1>Payment Submissions</h1><p role="alert">Administrator access is required to review payments.</p></section>
+  return <AdminPaymentsWorkspace key={userId} />
+}
+
+function AdminPaymentsWorkspace() {
   const [orders, setOrders] = useState<Order[]>([])
   const [claims, setClaims] = useState<ManualClaim[]>([])
   const [claimLookup, setClaimLookup] = useState('')
@@ -34,14 +59,22 @@ export default function AdminPaymentsScreen() {
   const [expandedOrders, setExpandedOrders] = useState<Record<string, boolean>>({})
   const loadInFlight = useRef<Promise<void> | null>(null)
   const lastAutoLoadAt = useRef(0)
+  const automaticAccessDenied = useRef(false)
   const call = useCallback(async (body: Record<string,unknown>) => {
     if (!supabase) throw new Error('Payment administration is temporarily unavailable. Please try again later.')
     const { data, error } = await supabase.functions.invoke('admin-payment-review', { body })
-    if (error) throw error
+    if (error) {
+      if (error.context?.status === 401 || error.context?.status === 403) {
+        automaticAccessDenied.current = true
+        setAuthorized(false)
+      }
+      throw error
+    }
     if (data?.error) throw new Error(data.error)
     return data
   }, [])
   const load = useCallback(async (force = false) => {
+    if (!force && automaticAccessDenied.current) return
     if (loadInFlight.current) return loadInFlight.current
     // Focus and visibilitychange can fire together, and multiple admin tabs may
     // be open. Share one request and throttle background refreshes.
@@ -54,6 +87,7 @@ export default function AdminPaymentsScreen() {
         setClaims(result.claims || [])
         setReconciliationAlerts(Array.isArray(result.alerts) ? result.alerts : [])
         setAlertLoadWarning(Array.isArray(result.alerts) ? '' : 'Could not load PayMongo reconciliation alerts. Check the function logs before marking any duplicate payment resolved.')
+        automaticAccessDenied.current = false
         setAuthorized(true)
       } catch (e) { setAuthorized(false); setMessage(safeAdminError(e, 'Unable to load payment submissions. Please retry.')) }
     })()

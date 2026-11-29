@@ -242,14 +242,19 @@ assert.ok(basketScreen.includes('canCheckout ? <button') &&
   basketScreen.includes("navigate('/checkout/qr?items='"), 'Public checkout requires a fresh enabled setting before navigating to QR payment');
 const adminQrScreen = await read('../src/screens/AdminQrCheckoutScreen.tsx');
 const adminCheckoutAccess = await read('../src/hooks/useAdminCheckoutAccess.ts');
+const signedAdminAccess = await read('../src/hooks/useOfflineAdminAccess.ts');
 assert.ok(app.includes('path="/checkout/qr"') &&
   adminQrScreen.includes('!checkoutAvailability.enabled && !access.allowed') &&
   adminQrScreen.includes('refreshWebsiteCheckoutAvailability(true)') &&
-  adminCheckoutAccess.includes("action: 'check-admin'") &&
-  adminCheckoutAccess.includes('data?.isAdmin === true'), 'The QR route requires fresh availability or server-verified administrator access');
-assert.ok(adminCheckoutAccess.includes('result?.userId === userId && result.allowed') &&
+  adminCheckoutAccess.includes('useOfflineAdminAccess(enabled, userId)') &&
+  signedAdminAccess.includes('getCachedOfflineEntitlementSnapshot(userId)') &&
+  signedAdminAccess.includes('snapshot?.isAdmin === true') &&
+  !adminCheckoutAccess.includes('functions.invoke('), 'The QR route requires fresh availability or a verified signed administrator role without redundant payment-admin probes');
+assert.ok(signedAdminAccess.includes('result.userId === userId') &&
+  signedAdminAccess.includes('allowed: checked && result.allowed') &&
   adminQrScreen.includes('supabase.auth.onAuthStateChange'), 'Changing or signing out of an administrator account immediately invalidates the QR checkout permission');
-assert.ok(adminCheckoutAccess.includes('!supabase?.functions?.invoke'), 'Missing Functions transport fails closed without unmounting purchase dialogs');
+assert.ok(adminCheckoutAccess.includes('Boolean(userId && supabase?.functions?.invoke)') &&
+  adminCheckoutAccess.includes('allowed: enabled && access.allowed'), 'Missing Functions transport fails closed without unmounting purchase dialogs');
 assert.ok(adminQrScreen.includes("functions.invoke('create-manual-checkout-claim'") &&
   !adminQrScreen.includes('navigator.clipboard.writeText(message)') &&
   adminQrScreen.includes('disabled={!canSubmitProof || !checkoutAvailability.enabled}') &&
