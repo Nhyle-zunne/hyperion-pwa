@@ -12,7 +12,12 @@ let user = {
   email: 'synthetic@example.invalid',
   user_metadata: { full_name: 'Synthetic Member', company: 'Fixture Company', school: 'Fixture School', track_category: 'DECK' },
 }
-const fixtureOrders = () => user.id !== '11111111-1111-4111-8111-111111111111' ? [] : localStorage.getItem('fixture-large-history') === 'yes' ? Array.from({ length: 65 }, (_, index) => ({
+const fixtureOrders = () => user.id !== '11111111-1111-4111-8111-111111111111' ? [] : localStorage.getItem('fixture-basket-pending-overflow') === 'yes' ? Array.from({ length: 101 }, (_, index) => ({
+  id: `00000000-0000-4000-8000-${String(1000 + index).padStart(12, '0')}`,
+  product_code: 'oic_nw', license_term: 'year', amount_php: 350,
+  status: 'pending', payment_method: 'PayMongo Checkout', checkout_batch_id: null,
+  created_at: new Date(Date.now() - index * 1000).toISOString(),
+})) : localStorage.getItem('fixture-large-history') === 'yes' ? Array.from({ length: 65 }, (_, index) => ({
   id: `00000000-0000-4000-8000-${String(999 - index).padStart(12, '0')}`,
   product_code: 'oic_nw', license_term: 'year', amount_php: 350,
   status: index === 40 && localStorage.getItem('fixture-recent-confirmed') !== 'yes' ? 'pending' : 'paid', payment_method: 'PayMongo Checkout',
@@ -200,7 +205,7 @@ export const supabase = {
         return new Promise(resolve => { releaseEntitlements = () => resolve({ data: { token: 'invalid-synthetic-token' }, error: null }) })
       }
       if (name === 'verify-checkout' && localStorage.getItem('fixture-hold-payment') === 'yes') return new Promise(() => {})
-      if (name === 'verify-checkout' && (localStorage.getItem('fixture-pending-orders') === 'yes' || localStorage.getItem('fixture-large-history') === 'yes')) {
+      if (name === 'verify-checkout' && (localStorage.getItem('fixture-pending-orders') === 'yes' || localStorage.getItem('fixture-large-history') === 'yes' || localStorage.getItem('fixture-basket-pending-overflow') === 'yes')) {
         const paid = request.body?.orderId === 'recent-checkout' && localStorage.getItem('fixture-payment-paid') === 'yes' || request.body?.orderId === '00000000-0000-4000-8000-000000000959' && localStorage.getItem('fixture-history-paid') === 'yes'
         if (paid) localStorage.setItem('fixture-recent-confirmed', 'yes')
         return { data: { status: paid ? 'paid' : 'pending', productCodes: paid ? ['oic_nw'] : [] }, error: null }

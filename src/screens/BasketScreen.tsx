@@ -8,7 +8,7 @@ import { priceForTerm, termLabel } from '../lib/supabase'
 import { useLicenseStore } from '../stores/licenseStore'
 import AccountSectionTabs from '../components/AccountSectionTabs'
 import LifetimeCheckoutScreen from './LifetimeCheckoutScreen'
-import { fetchPendingLifetimeOrders } from '../lib/orderHistoryRequests'
+import { fetchPendingLifetimeOrders, fetchPendingOrders } from '../lib/orderHistoryRequests'
 import type { PendingLifetimeOrder } from '../lib/orderHistoryRequests'
 import { canPerformPwaPaymentAction, PWA_PURCHASE_PAUSE_NOTICE } from '../lib/pwaPurchaseAvailability'
 import { useAdminCheckoutAccess } from '../hooks/useAdminCheckoutAccess'
@@ -413,7 +413,10 @@ function TimedBasketScreen() {
     setIsError(false)
     setMessage('Refreshing earlier checkout payment status…')
     try {
-      const checkoutIds = [...new Set(pendingPayMongoOrders.map(order => order.checkout_batch_id || order.id))]
+      // Explicit refresh must include older pending checkouts beyond the visible
+      // 100-row basket limit. This is on demand, never background polling.
+      const pendingOrders = await fetchPendingOrders(supabase, session.user.id)
+      const checkoutIds = [...new Set(pendingOrders.map(order => order.checkout_batch_id || order.id))]
       const lifetimeIds = pendingLifetimeOrders.map(order => order.id)
       let activated: string[] = []
       for (const id of checkoutIds) {

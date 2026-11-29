@@ -1645,6 +1645,16 @@ try {
   await legacyPage.waitForFunction(() => window.accountFixtureCalls.some(call => call.action === 'verify-checkout:' && call.data.orderId === 'old-checkout'))
   assert.deepEqual((await verifications()).sort(), ['old-checkout', 'recent-checkout'], 'Manual refresh verifies both older and recent payments')
   await legacyPage.close()
+  const overflowPage = await browser.newPage()
+  await overflowPage.route('**/*', route => ['localhost', '127.0.0.1', '[::1]'].includes(new URL(route.request().url()).hostname) ? route.continue() : route.abort())
+  await overflowPage.addInitScript(() => localStorage.setItem('fixture-basket-pending-overflow', 'yes'))
+  await overflowPage.goto(`${process.env.HYPERION_RECOVERY_TEST_URL}?section=basket`)
+  await overflowPage.getByRole('heading', { name: 'Pending checkouts', exact: true }).waitFor()
+  assert.equal(await overflowPage.locator('.basket-pending-row').count(), 100, 'Checkout initially shows its bounded pending-order list')
+  await overflowPage.getByRole('button', { name: 'Refresh payment status' }).click()
+  await overflowPage.waitForFunction(() => window.accountFixtureCalls.some(call =>
+    call.action === 'verify-checkout:' && call.data.orderId === '00000000-0000-4000-8000-000000001100'), null, { timeout: 5000 })
+  await overflowPage.close()
   const historyPage = await browser.newPage()
   await historyPage.route('**/*', route => ['localhost', '127.0.0.1', '[::1]'].includes(new URL(route.request().url()).hostname) ? route.continue() : route.abort())
   await historyPage.addInitScript(() => {
