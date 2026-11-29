@@ -10,6 +10,45 @@ const PWA_PURCHASES_PAUSED = true
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || chromium.executablePath(), args: ['--no-sandbox'] })
 try {
+  for (const signedAdmin of [false, true]) {
+    const rolePage = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+    await rolePage.addInitScript(signed => {
+      if (signed) localStorage.setItem('fixture-signed-admin-owner', '11111111-1111-4111-8111-111111111111')
+    }, signedAdmin)
+    await rolePage.goto(process.env.HYPERION_RECOVERY_TEST_URL + '?section=account')
+    await rolePage.waitForFunction(() => window.accountFixtureCalls.some(call => call.action === 'select:entitlements'))
+    assert.equal(await rolePage.getByRole('button', { name: 'Admin', exact: true }).count(), Number(signedAdmin), 'Only the verified owner-bound signed role exposes administrator navigation')
+    assert.equal(await rolePage.evaluate(() => window.accountFixtureCalls.filter(call => call.action.startsWith('admin-payment-review:')).length), 0, 'Ordinary account views never probe the administrator payment endpoint')
+    if (signedAdmin) {
+      await rolePage.evaluate(() => window.switchFixtureAccount())
+      await rolePage.waitForFunction(() => document.body.textContent.includes('Other Member'))
+      assert.equal(await rolePage.getByRole('button', { name: 'Admin', exact: true }).count(), 0, 'Another account cannot inherit the administrator role')
+    }
+    if (!signedAdmin) {
+      await rolePage.evaluate(() => {
+        localStorage.setItem('fixture-signed-admin-owner', '11111111-1111-4111-8111-111111111111')
+        window.dispatchEvent(new Event('hyperion:license-server-refreshed'))
+      })
+      await rolePage.getByRole('button', { name: 'Admin', exact: true }).waitFor()
+      await rolePage.evaluate(() => {
+        localStorage.removeItem('fixture-signed-admin-owner')
+        window.dispatchEvent(new Event('hyperion:license-server-refreshed'))
+      })
+      await rolePage.getByRole('button', { name: 'Admin', exact: true }).waitFor({ state: 'detached' })
+      for (const section of ['basket', 'lifetime', 'qr']) {
+        await rolePage.goto(process.env.HYPERION_RECOVERY_TEST_URL + '?section=' + section)
+        await rolePage.waitForFunction(() => window.accountFixtureCalls.some(call => call.action === 'select:payment_settings'))
+        assert.equal(await rolePage.evaluate(() => window.accountFixtureCalls.filter(call => call.action.startsWith('admin-payment-review:')).length), 0, 'Customer checkout does not probe the administrator payment endpoint')
+      }
+    }
+    await rolePage.close()
+  }
+  if (process.env.HYPERION_ADMIN_ROLE_ONLY === 'true') {
+    console.log('PASS: signed-role discovery, cold arrival, revocation, owner switch and customer checkout without admin probes')
+    await browser.close()
+    process.exit(0)
+  }
+
   // The same global prompt applies to new sign-ins and existing accounts lacking a label.
   const categoryPage = await browser.newPage({ viewport: { width: 390, height: 844 } })
   await categoryPage.goto(process.env.HYPERION_RECOVERY_TEST_URL + '?section=account')

@@ -118,7 +118,9 @@ export default function AccountScreen({ children }: { children?: React.ReactNode
   const pendingManualCodes = pendingManualTracks(manualClaims)
   const [sessionChecked, setSessionChecked] = useState(!supabase)
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine)
-  const offlineAdmin = useOfflineAdminAccess(!online, session?.user.id)
+  // Navigation reuses the locally verified signed role; admin actions still
+  // receive fresh authorization checks on their own server endpoints.
+  const offlineAdmin = useOfflineAdminAccess(!online || Boolean(session?.user.id), session?.user.id)
   // License access and account authentication have different lifetimes. A
   // verified device-bound offline pass must not be described as a guest login.
   const licenseOwnerId = useLicenseStore(state => state.entitlementUserId)
@@ -161,7 +163,7 @@ export default function AccountScreen({ children }: { children?: React.ReactNode
     || school.trim() !== savedProfile.school.trim()
     || trackCategory !== savedTrackCategory
   const [profileFeedback, setProfileFeedback] = useState('')
-  const [isAdmin, setIsAdmin] = useState(false)
+  const isAdmin = online && Boolean(session?.user.id) && offlineAdmin.allowed
   const checkoutAvailability = useWebsiteCheckoutAvailability(!isLayout && accountTab === 'payments')
   const canBuyOnWebsite = isAdmin || (checkoutAvailability.checked && canPerformPwaPaymentAction('buy', checkoutAvailability.enabled))
   const [busy, setBusy] = useState(false)
@@ -378,14 +380,6 @@ export default function AccountScreen({ children }: { children?: React.ReactNode
     setTrackCategory(category)
     setSavedTrackCategory(category)
   }, [session?.user.id, session?.user.user_metadata?.track_category])
-  useEffect(() => {
-    if (!online || !supabase || !session) { setIsAdmin(false); return }
-    let active = true
-    void supabase.functions.invoke('admin-payment-review', { body: { action: 'check-admin' } })
-      .then(({ data, error }) => { if (active) setIsAdmin(!error && data?.isAdmin === true) })
-      .catch(() => { if (active) setIsAdmin(false) })
-    return () => { active = false }
-  }, [online, session?.user.id])
   const cancelProfileChanges = () => {
     setFullName(savedProfile.fullName)
     setCompany(savedProfile.company)
