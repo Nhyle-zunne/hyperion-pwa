@@ -12,10 +12,10 @@ let user = {
   email: 'synthetic@example.invalid',
   user_metadata: { full_name: 'Synthetic Member', company: 'Fixture Company', school: 'Fixture School', track_category: 'DECK' },
 }
-const fixtureOrders = () => user.id !== '11111111-1111-4111-8111-111111111111' ? [] : localStorage.getItem('fixture-basket-pending-overflow') === 'yes' ? Array.from({ length: 101 }, (_, index) => ({
+const fixtureOrders = () => user.id !== '11111111-1111-4111-8111-111111111111' ? [] : (localStorage.getItem('fixture-basket-pending-overflow') === 'yes' || localStorage.getItem('fixture-basket-return-overflow') === 'yes') ? Array.from({ length: 101 }, (_, index) => ({
   id: `00000000-0000-4000-8000-${String(1000 + index).padStart(12, '0')}`,
   product_code: 'oic_nw', license_term: 'year', amount_php: 350,
-  status: 'pending', payment_method: 'PayMongo Checkout', checkout_batch_id: null,
+  status: localStorage.getItem('fixture-basket-return-overflow') === 'yes' && index < 100 ? 'paid' : 'pending', payment_method: 'PayMongo Checkout', checkout_batch_id: null,
   created_at: new Date(Date.now() - index * 1000).toISOString(),
 })) : localStorage.getItem('fixture-large-history') === 'yes' ? Array.from({ length: 65 }, (_, index) => ({
   id: `00000000-0000-4000-8000-${String(999 - index).padStart(12, '0')}`,
@@ -62,6 +62,8 @@ export function clearFixtureTrackCategory() {
 }
 let releaseEntitlements: (() => void) | undefined
 export function releaseFixtureEntitlements() { releaseEntitlements?.(); releaseEntitlements = undefined }
+let releaseCheckoutOrders: (() => void) | undefined
+export function releaseFixtureCheckoutOrders() { releaseCheckoutOrders?.(); releaseCheckoutOrders = undefined }
 export function switchFixtureAccount() {
   user = { ...user, id: '22222222-2222-4222-8222-222222222222', email: 'other@example.invalid', user_metadata: { full_name: 'Other Member', company: '', school: '', track_category: 'ENGINE' } }
   for (const listener of authListeners) listener('SIGNED_IN', session())
@@ -150,7 +152,12 @@ export const supabase = {
           rows = rows.filter(row => row.created_at < match[1] || row.created_at === match[2] && row.id < match[3])
         }
         rows.sort((a,b) => { for (const { key, ascending } of ordering) { const delta = String(a[key]).localeCompare(String(b[key])); if (delta) return ascending ? delta : -delta } return 0 })
-        return Promise.resolve({ data: rows.slice(0, limit).map(row => Object.fromEntries(columns.split(',').map(key => [key, row[key]]))), error: null }).then(resolve)
+        const result = { data: rows.slice(0, limit).map(row => Object.fromEntries(columns.split(',').map(key => [key, row[key]]))), error: null }
+        if (table === 'orders' && localStorage.getItem('fixture-hold-checkout-orders') === 'yes') {
+          localStorage.removeItem('fixture-hold-checkout-orders')
+          return new Promise(done => { releaseCheckoutOrders = () => done(result) }).then(resolve)
+        }
+        return Promise.resolve(result).then(resolve)
       },
       single: async () => {
         const result = await query.then(value => value)
@@ -205,8 +212,8 @@ export const supabase = {
         return new Promise(resolve => { releaseEntitlements = () => resolve({ data: { token: 'invalid-synthetic-token' }, error: null }) })
       }
       if (name === 'verify-checkout' && localStorage.getItem('fixture-hold-payment') === 'yes') return new Promise(() => {})
-      if (name === 'verify-checkout' && (localStorage.getItem('fixture-pending-orders') === 'yes' || localStorage.getItem('fixture-large-history') === 'yes' || localStorage.getItem('fixture-basket-pending-overflow') === 'yes')) {
-        const paid = request.body?.orderId === 'recent-checkout' && localStorage.getItem('fixture-payment-paid') === 'yes' || request.body?.orderId === '00000000-0000-4000-8000-000000000959' && localStorage.getItem('fixture-history-paid') === 'yes'
+      if (name === 'verify-checkout' && (localStorage.getItem('fixture-pending-orders') === 'yes' || localStorage.getItem('fixture-large-history') === 'yes' || localStorage.getItem('fixture-basket-pending-overflow') === 'yes' || localStorage.getItem('fixture-basket-return-overflow') === 'yes')) {
+        const paid = request.body?.orderId === 'recent-checkout' && localStorage.getItem('fixture-payment-paid') === 'yes' || request.body?.orderId === '00000000-0000-4000-8000-000000000959' && localStorage.getItem('fixture-history-paid') === 'yes' || request.body?.orderId === 'fixture-order' && localStorage.getItem('fixture-basket-return-overflow') === 'yes'
         if (paid) localStorage.setItem('fixture-recent-confirmed', 'yes')
         return { data: { status: paid ? 'paid' : 'pending', productCodes: paid ? ['oic_nw'] : [] }, error: null }
       }

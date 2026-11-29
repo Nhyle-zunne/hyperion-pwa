@@ -84,6 +84,7 @@ function TimedBasketScreen() {
   const location = useLocation()
   const [params] = useSearchParams()
   const [session, setSession] = useState<Session | null>(null)
+  const currentOwner = useRef<string | null>(null)
   const { claims: manualClaims, loading: manualClaimsLoading, error: manualClaimsError } = useManualCheckoutClaims(session?.user.id)
   const adminCheckout = useAdminCheckoutAccess(session?.user.id)
   const checkoutAvailability = useWebsiteCheckoutAvailability()
@@ -93,6 +94,7 @@ function TimedBasketScreen() {
     return requested ? [requested] : savedBasket()
   })
   const [orders, setOrders] = useState<Order[]>([])
+  const [loadedOwner, setLoadedOwner] = useState<string | null>(null)
   const [lifetimePending, setLifetimePending] = useState<{ owner: string; orders: PendingLifetimeOrder[] } | null>(null)
   const [ownedCodes, setOwnedCodes] = useState<PaidTrack[]>([])
   const [busy, setBusy] = useState(false)
@@ -133,9 +135,28 @@ function TimedBasketScreen() {
 
   useEffect(() => {
     if (!supabase) return
-    void supabase.auth.getSession().then(({ data }) => setSession(data.session))
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => setSession(nextSession))
-    return () => listener.subscription.unsubscribe()
+    let active = true
+    let authChanged = false
+    const setOwnerSession = (nextSession: Session | null) => {
+      const nextOwner = nextSession?.user.id ?? null
+      if (currentOwner.current && currentOwner.current !== nextOwner) {
+        setMessage('')
+        setIsError(false)
+        setBusy(false)
+        setBusyCheckoutId(null)
+        setPurchaseConfirmation(null)
+      }
+      currentOwner.current = nextOwner
+      setSession(nextSession)
+    }
+    void supabase.auth.getSession().then(({ data }) => {
+      if (active && !authChanged) setOwnerSession(data.session)
+    })
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      authChanged = true
+      if (active) setOwnerSession(nextSession)
+    })
+    return () => { active = false; listener.subscription.unsubscribe() }
   }, [])
 
   const signInWithGoogle = async () => {
@@ -175,13 +196,15 @@ function TimedBasketScreen() {
   const refreshData = async () => {
     if (!supabase || !session?.user.id) {
       setOrders([])
+      setLoadedOwner(null)
       setLifetimePending(null)
       setOwnedCodes([])
       return
     }
+    const owner = session.user.id
     let orderQuery = supabase.from('orders')
       .select('id,product_code,license_term,amount_php,status,payment_method,created_at,checkout_batch_id')
-      .eq('user_id', session.user.id)
+      .eq('user_id', owner)
     if (params.get('payment') !== 'success' || !params.get('order_id')) {
       orderQuery = orderQuery.eq('status', 'pending').eq('payment_method', 'PayMongo Checkout')
     }
@@ -189,15 +212,17 @@ function TimedBasketScreen() {
       orderQuery.order('created_at', { ascending: false }).limit(100),
       supabase.from('entitlements')
         .select('product_code')
-        .eq('user_id', session.user.id)
+        .eq('user_id', owner)
         .eq('status', 'active')
         .gt('expires_at', new Date().toISOString()),
-      fetchPendingLifetimeOrders(supabase, session.user.id)
+      fetchPendingLifetimeOrders(supabase, owner)
     ])
+    if (currentOwner.current !== owner) return
     if (orderResult.error) throw new Error('Unable to check earlier orders. Please refresh the page.')
     if (entitlementResult.error) throw new Error('Unable to check your active licenses. Please refresh the page.')
     setOrders((orderResult.data ?? []) as Order[])
-    setLifetimePending({ owner: session.user.id, orders: lifetimeOrders })
+    setLoadedOwner(owner)
+    setLifetimePending({ owner, orders: lifetimeOrders })
     setOwnedCodes((entitlementResult.data ?? [])
       .map(row => row.product_code as PaidTrack)
       .filter(code => PAID_PRODUCTS.some(item => item.code === code)))
@@ -208,13 +233,15 @@ function TimedBasketScreen() {
     let active = true
     if (session) {
       void withPageLoading('Loading checkout and licenses', () => refreshData()).catch(async error => {
-        if (active) {
+        if (active && currentOwner.current === session.user.id) {
           setIsError(true)
-          setMessage(await edgeError(error))
+          const explanation = await edgeError(error)
+          if (active && currentOwner.current === session.user.id) setMessage(explanation)
         }
       })
     } else {
       setOrders([])
+      setLoadedOwner(null)
       setLifetimePending(null)
       setOwnedCodes([])
     }
@@ -233,9 +260,11 @@ function TimedBasketScreen() {
     return product ? [{ ...entry, product, price: priceForTerm(product, entry.term) }] : []
   }), [basket])
   const totalPhp = selectedItems.reduce((sum, item) => sum + item.price, 0)
-  const activeInBasket = selectedItems.filter(item => ownedCodes.includes(item.code))
+  const visibleOrders = loadedOwner === session?.user.id ? orders : []
+  const visibleOwnedCodes = loadedOwner === session?.user.id ? ownedCodes : []
+  const activeInBasket = selectedItems.filter(item => visibleOwnedCodes.includes(item.code))
   const pendingLifetimeOrders = session?.user.id && lifetimePending?.owner === session.user.id ? lifetimePending.orders : []
-  const pendingPayMongoOrders = orders.filter(order => order.status === 'pending' && order.payment_method === 'PayMongo Checkout')
+  const pendingPayMongoOrders = visibleOrders.filter(order => order.status === 'pending' && order.payment_method === 'PayMongo Checkout')
   const pendingCheckoutGroups = useMemo(() => {
     const groups = new Map<string, Order[]>()
     for (const order of pendingPayMongoOrders) {
@@ -256,9 +285,12 @@ function TimedBasketScreen() {
     }))
   }, [pendingPayMongoOrders])
   const confirmPaidCheckout = async (orderId: string, attemptCount = 1) => {
-    if (!supabase) return false
+    if (!supabase || !session) return false
+    const owner = session.user.id
     for (let attempt = 0; attempt < attemptCount; attempt++) {
+      if (currentOwner.current !== owner) return false
       const { data, error } = await supabase.functions.invoke('verify-checkout', { body: { orderId } })
+      if (currentOwner.current !== owner) return false
       if (!error && data?.status === 'paid') {
         const codes: string[] = Array.isArray(data.productCodes)
           ? data.productCodes
@@ -273,7 +305,11 @@ function TimedBasketScreen() {
         })
         return true
       }
-      if (error) setMessage(await edgeError(error))
+      if (error) {
+        const explanation = await edgeError(error)
+        if (currentOwner.current !== owner) return false
+        setMessage(explanation)
+      }
       else if (typeof data?.error === 'string') setMessage(data.error)
       else if (data?.status === 'pending') setMessage(data.message || 'The earlier checkout provider has not confirmed payment yet. No license was granted.')
       if (attempt < attemptCount - 1) await new Promise(resolve => window.setTimeout(resolve, 1600))
@@ -313,7 +349,7 @@ function TimedBasketScreen() {
           ]
           const returnedCodes = [...new Set(requestedCodes)]
             .filter(code => PAID_PRODUCTS.some(item => item.code === code))
-          const orderCodes = orders
+          const orderCodes = visibleOrders
             .filter(order => order.id === orderId || order.checkout_batch_id === orderId)
             .map(order => order.product_code)
             .filter(code => PAID_PRODUCTS.some(item => item.code === code))
@@ -409,18 +445,23 @@ function TimedBasketScreen() {
 
   const refreshStatusInternal = async () => {
     if (!supabase || !session) return
+    const owner = session.user.id
+    const isCurrent = () => currentOwner.current === owner
     setBusy(true)
     setIsError(false)
     setMessage('Refreshing earlier checkout payment status…')
     try {
       // Explicit refresh must include older pending checkouts beyond the visible
       // 100-row basket limit. This is on demand, never background polling.
-      const pendingOrders = await fetchPendingOrders(supabase, session.user.id)
+      const pendingOrders = await fetchPendingOrders(supabase, owner)
+      if (!isCurrent()) return
       const checkoutIds = [...new Set(pendingOrders.map(order => order.checkout_batch_id || order.id))]
       const lifetimeIds = pendingLifetimeOrders.map(order => order.id)
       let activated: string[] = []
       for (const id of checkoutIds) {
+        if (!isCurrent()) return
         const { data, error } = await supabase.functions.invoke('verify-checkout', { body: { orderId: id } })
+        if (!isCurrent()) return
         if (error) throw new Error(await edgeError(error))
         if (data?.status === 'paid') {
           const codes: string[] = Array.isArray(data.productCodes) ? data.productCodes : typeof data.productCode === 'string' ? [data.productCode] : []
@@ -433,7 +474,9 @@ function TimedBasketScreen() {
         }
       }
       for (const id of lifetimeIds) {
+        if (!isCurrent()) return
         const { data, error } = await supabase.functions.invoke('verify-lifetime-checkout', { body: { orderId: id } })
+        if (!isCurrent()) return
         if (error) throw new Error(await edgeError(error))
         if (data?.status === 'paid') {
           const order = pendingLifetimeOrders.find(item => item.id === id)
@@ -448,6 +491,7 @@ function TimedBasketScreen() {
         }
       }
       await refreshData()
+      if (!isCurrent()) return
       if (activated.length) {
         setIsError(false)
         setMessage(`Payment confirmed. Activated: ${[...new Set(activated)].join(', ')}.`)
@@ -455,10 +499,12 @@ function TimedBasketScreen() {
         setMessage('You have no pending earlier hosted checkouts.')
       }
     } catch (error) {
-      setIsError(true)
-      setMessage(await edgeError(error))
+      if (isCurrent()) {
+        const explanation = await edgeError(error)
+        if (isCurrent()) { setIsError(true); setMessage(explanation) }
+      }
     } finally {
-      setBusy(false)
+      if (isCurrent()) setBusy(false)
     }
   }
 
@@ -639,6 +685,10 @@ function TimedBasketScreen() {
     </section>}
     {message && <div role="status" style={{ ...style.card, marginBottom: '1rem', borderColor: isError ? 'var(--danger, #dc2626)' : 'var(--border)', lineHeight: 1.5 }}>
       {message}
+    </div>}
+    {session && pendingCheckoutGroups.length + pendingLifetimeOrders.length === 0 && <div style={{ display: 'flex', alignItems: 'center', gap: '.7rem', flexWrap: 'wrap', marginBottom: '1rem' }}>
+      <span className="basket-muted">Checking an older hosted payment?</span>
+      <button type="button" className="btn btn-outline basket-pending-refresh" disabled={busy} onClick={() => void refreshStatus()}>{busy ? 'Checking…' : 'Refresh payment status'}</button>
     </div>}
     {session && (pendingCheckoutGroups.length + pendingLifetimeOrders.length) > 0 && <section className="basket-pending-card" style={{ ...style.card, borderColor: 'var(--border)', marginBottom: '1rem' }}>
         <div className="basket-pending-header" style={{ display: 'flex', justifyContent: 'space-between', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
