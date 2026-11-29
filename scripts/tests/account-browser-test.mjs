@@ -10,6 +10,30 @@ const PWA_PURCHASES_PAUSED = true
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || chromium.executablePath(), args: ['--no-sandbox'] })
 try {
+  const refreshPage = await browser.newPage()
+  await refreshPage.clock.install()
+  await refreshPage.goto(process.env.HYPERION_RECOVERY_TEST_URL + '?section=account')
+  const reads = () => refreshPage.evaluate(() => ({
+    checkout: window.accountFixtureCalls.filter(call => call.action === 'select:payment_settings').length,
+    claims: window.accountFixtureCalls.filter(call => call.action === 'select:manual_checkout_claims').length,
+  }))
+  await refreshPage.waitForFunction(() =>
+    window.accountFixtureCalls.some(call => call.action === 'select:payment_settings') &&
+    window.accountFixtureCalls.filter(call => call.action === 'select:manual_checkout_claims').length >= 2)
+  const initialReads = await reads()
+  const resume = () => refreshPage.evaluate(async () => {
+    window.dispatchEvent(new Event('focus'))
+    document.dispatchEvent(new Event('visibilitychange'))
+    await new Promise(resolve => setTimeout(resolve, 0))
+  })
+  await resume()
+  assert.deepEqual(await reads(), initialReads, 'Returning to a recently checked tab must reuse payment status')
+  await refreshPage.clock.fastForward(60_001)
+  await resume()
+  assert.deepEqual(await reads(), { checkout: initialReads.checkout + 1, claims: initialReads.claims + 2 },
+    'After the refresh window, a focus/visibility pair loads fresh availability and claims once')
+  await refreshPage.close()
+
   for (const signedAdmin of [false, true]) {
     const rolePage = await browser.newPage({ viewport: { width: 1280, height: 900 } })
     await rolePage.addInitScript(signed => {

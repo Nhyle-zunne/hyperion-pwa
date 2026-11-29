@@ -6,13 +6,16 @@ import { isWebsiteCheckoutEnabled } from '../lib/pwaPurchaseAvailability'
 type CheckoutAvailability = { enabled: boolean; checked: boolean; error: boolean }
 
 const useCheckoutAvailabilityStore = create<CheckoutAvailability>(() => ({ enabled: false, checked: false, error: false }))
+const CHECKOUT_STATUS_FRESH_MS = 60_000
+const CHECKOUT_STATUS_RETRY_MS = 15_000
 let lastCheckedAt = 0
 let revision = 0
 let inFlight: Promise<boolean> | null = null
 
 export async function refreshWebsiteCheckoutAvailability(force = false): Promise<boolean> {
   const current = useCheckoutAvailabilityStore.getState()
-  if (!force && current.checked && Date.now() - lastCheckedAt < 60_000) return current.enabled
+  const refreshAfter = current.error ? CHECKOUT_STATUS_RETRY_MS : CHECKOUT_STATUS_FRESH_MS
+  if (!force && current.checked && Date.now() - lastCheckedAt < refreshAfter) return current.enabled
   if (inFlight) return inFlight
 
   const requestRevision = ++revision
@@ -32,7 +35,7 @@ export async function refreshWebsiteCheckoutAvailability(force = false): Promise
       // If the switch cannot be verified, never expose a public payment action.
       if (revision === requestRevision) {
         useCheckoutAvailabilityStore.setState({ enabled: false, checked: true, error: true })
-        lastCheckedAt = 0
+        lastCheckedAt = Date.now()
       }
       return false
     }
@@ -56,14 +59,17 @@ export function useWebsiteCheckoutAvailability(active = true) {
     if (!active) return
     void refreshWebsiteCheckoutAvailability()
     const refreshIfVisible = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine !== false) void refreshWebsiteCheckoutAvailability()
+    }
+    const refreshOnReconnect = () => {
       if (document.visibilityState === 'visible') void refreshWebsiteCheckoutAvailability(true)
     }
     window.addEventListener('focus', refreshIfVisible)
-    window.addEventListener('online', refreshIfVisible)
+    window.addEventListener('online', refreshOnReconnect)
     document.addEventListener('visibilitychange', refreshIfVisible)
     return () => {
       window.removeEventListener('focus', refreshIfVisible)
-      window.removeEventListener('online', refreshIfVisible)
+      window.removeEventListener('online', refreshOnReconnect)
       document.removeEventListener('visibilitychange', refreshIfVisible)
     }
   }, [active])
