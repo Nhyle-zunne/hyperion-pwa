@@ -85,7 +85,7 @@ export default function PracticeConfigScreen({ savedSelection }: { savedSelectio
   const [randomizeOrder, setRandomizeOrder] = useState(false)
   const [shuffleChoices, setShuffleChoices] = useState(true)
   const [prioritizeUnseen, setPrioritizeUnseen] = useState(false)
-  const [skipMastered, setSkipMastered] = useState(false)
+  const [skipMastered, setSkipMastered] = useState(true)
   const [previewAttempt, setPreviewAttempt] = useState(0)
   const [masteryPreview, setMasteryPreview] = useState<{ key: string; questions: Question[] | null }>()
   const [masteryCount, setMasteryCount] = useState<{ key: string; count: number | null }>()
