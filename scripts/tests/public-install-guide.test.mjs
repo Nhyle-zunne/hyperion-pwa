@@ -87,3 +87,15 @@ test('Apple carousel arrows sit halfway down its sides without a separate instru
   assert.match(styles, /\.install-guide__carousel\s*\{[^}]*position:\s*relative/)
   assert.match(styles, /\.install-guide__carousel-buttons\s*\{[^}]*position:\s*absolute;[^}]*top:\s*50%;[^}]*justify-content:\s*space-between/)
 })
+
+test('Apple carousel hides the previous arrow at the start and next arrow at the end', () => {
+  assert.match(ios, /const \[canScrollPrevious, setCanScrollPrevious\] = useState\(false\)/)
+  assert.match(ios, /const \[canScrollNext, setCanScrollNext\] = useState\(true\)/)
+  assert.match(ios, /scrollLeft > 2/)
+  assert.match(ios, /scrollLeft < maxScroll - 2/)
+  assert.match(ios, /onScroll=\{updateNavigation\}/)
+  assert.match(ios, /addEventListener\('resize', updateNavigation\)/)
+  assert.match(ios, /\{canScrollPrevious && <button/)
+  assert.match(ios, /\{canScrollNext && <button/)
+  assert.match(styles, /\.install-guide__carousel-next\s*\{[^}]*margin-left:\s*auto/)
+})
