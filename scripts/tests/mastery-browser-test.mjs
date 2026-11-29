@@ -31,7 +31,8 @@ try {
   await noMastered.waitFor()
   await openPractice()
   await skip.waitFor()
-  assert.equal(await skip.getAttribute('aria-checked'), 'false')
+  assert.equal(await skip.getAttribute('aria-checked'), 'true')
+  await skip.click()
   await page.getByLabel('End Item (#)').fill('2')
   await page.getByRole('switch', { name: 'Shuffle Choices (A/B/C/D)' }).click()
   await start.click()
@@ -51,7 +52,7 @@ try {
 
   await openPractice()
   await page.getByLabel('End Item (#)').fill('1')
-  await skip.click()
+  assert.equal(await skip.getAttribute('aria-checked'), 'true')
   await page.getByText('0 questions remaining in this range', { exact: true }).waitFor()
   assert.equal(await start.isDisabled(), true)
   await page.getByRole('button', { name: 'Use full range' }).click()
