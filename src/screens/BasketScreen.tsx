@@ -380,16 +380,20 @@ function TimedBasketScreen() {
 
   const cancelCheckoutInternal = async (groupId: string, groupItems: BasketItem[]) => {
     if (!supabase || !session) return
+    const owner = session.user.id
+    const isCurrent = () => currentOwner.current === owner
     setBusy(true)
     setBusyCheckoutId(groupId)
     setIsError(false)
     setMessage('Checking the earlier payment before closing this checkout…')
     try {
       const { data, error } = await supabase.functions.invoke('cancel-checkout', { body: { orderId: groupId } })
+      if (!isCurrent()) return
       if (error) throw new Error(await edgeError(error))
       if (data?.error) throw new Error(data.error)
       if (data?.status === 'already_paid') {
         const paid = await confirmPaidCheckout(groupId, 6)
+        if (!isCurrent()) return
         if (!paid) setMessage('The former provider reports this payment as paid or processing. Do not pay again; refresh payment status shortly.')
         return
       }
@@ -398,16 +402,20 @@ function TimedBasketScreen() {
         return
       }
       if (data?.status !== 'cancelled') throw new Error('The former provider did not confirm cancellation. No new payment should be started yet.')
-      setBasket(current => [...new Map<PaidTrack, BasketItem>([...current, ...groupItems].map(item => [item.code, item] as const)).values()])
+      setBasket(current => isCurrent() ? [...new Map<PaidTrack, BasketItem>([...current, ...groupItems].map(item => [item.code, item] as const)).values()] : current)
       await refreshData()
+      if (!isCurrent()) return
       setMessage('Checkout cancelled successfully. Its tracks were added back to your basket; you can now edit your selection or check out again.')
     } catch (error) {
-      setIsError(true)
-      setMessage(await edgeError(error))
-      await refreshData().catch(() => undefined)
+      if (isCurrent()) {
+        const explanation = await edgeError(error)
+        if (!isCurrent()) return
+        setIsError(true)
+        setMessage(explanation)
+        await refreshData().catch(() => undefined)
+      }
     } finally {
-      setBusy(false)
-      setBusyCheckoutId(null)
+      if (isCurrent()) { setBusy(false); setBusyCheckoutId(null) }
     }
   }
 
@@ -416,6 +424,8 @@ function TimedBasketScreen() {
 
   const cancelLifetimeCheckoutInternal = async (orderId: string) => {
     if (!supabase || !session) return
+    const owner = session.user.id
+    const isCurrent = () => currentOwner.current === owner
     setBusy(true)
     setBusyCheckoutId(orderId)
     setIsError(false)
@@ -424,19 +434,24 @@ function TimedBasketScreen() {
       const { data, error } = await supabase.functions.invoke('create-lifetime-checkout', {
         body: { action: 'cancel', orderId }
       })
+      if (!isCurrent()) return
       if (error) throw new Error(await edgeError(error))
       if (data?.status !== 'cancelled') {
         throw new Error(data?.error || 'The former checkout provider has not confirmed cancellation. Do not start another payment.')
       }
       await refreshData()
+      if (!isCurrent()) return
       setMessage('Lifetime checkout cancelled. No license was added.')
     } catch (error) {
-      setIsError(true)
-      setMessage(await edgeError(error))
-      await refreshData().catch(() => undefined)
+      if (isCurrent()) {
+        const explanation = await edgeError(error)
+        if (!isCurrent()) return
+        setIsError(true)
+        setMessage(explanation)
+        await refreshData().catch(() => undefined)
+      }
     } finally {
-      setBusy(false)
-      setBusyCheckoutId(null)
+      if (isCurrent()) { setBusy(false); setBusyCheckoutId(null) }
     }
   }
 
@@ -726,7 +741,7 @@ function TimedBasketScreen() {
             {basket.length > 0 && <button type="button" className="btn btn-outline basket-clear-button" disabled={busy} onClick={() => setBasket([])}>CLEAR SELECTION</button>}
           </div>
           {selectedItems.length ? selectedItems.map(({ code, term, product: item, price }) => {
-            const active = ownedCodes.includes(code)
+            const active = visibleOwnedCodes.includes(code)
             return <div className="basket-row" key={code}>
               <div className="basket-item-description" style={{ display: 'flex', alignItems: 'center', gap: '.75rem', minWidth: 0 }}>
                 <div className="basket-item-art">{code === 'gmdss' ? '📡' : code === 'engine_ew' || code === 'engine_mgt' ? '⚙️' : '⚓'}</div>

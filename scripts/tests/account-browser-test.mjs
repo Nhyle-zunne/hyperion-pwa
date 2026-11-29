@@ -1681,6 +1681,21 @@ try {
   await switchedCheckoutPage.waitForTimeout(100)
   assert.equal(await switchedCheckoutPage.locator('.basket-pending-row').count(), 0, 'Late checkout reads never expose the previous account’s pending orders')
   await switchedCheckoutPage.close()
+  const cancelledAfterSwitchPage = await browser.newPage()
+  await cancelledAfterSwitchPage.route('**/*', route => ['localhost', '127.0.0.1', '[::1]'].includes(new URL(route.request().url()).hostname) ? route.continue() : route.abort())
+  await cancelledAfterSwitchPage.addInitScript(() => {
+    localStorage.setItem('fixture-pending-orders', 'yes')
+    localStorage.setItem('fixture-hold-checkout-cancel', 'yes')
+  })
+  await cancelledAfterSwitchPage.goto(`${process.env.HYPERION_RECOVERY_TEST_URL}?section=basket`)
+  await cancelledAfterSwitchPage.getByRole('button', { name: 'CANCEL', exact: true }).first().click()
+  await cancelledAfterSwitchPage.waitForFunction(() => window.accountFixtureCalls.some(call => call.action === 'cancel-checkout:'))
+  await cancelledAfterSwitchPage.evaluate(() => window.switchFixtureAccount())
+  await cancelledAfterSwitchPage.evaluate(() => window.releaseFixtureCheckoutCancellation())
+  await cancelledAfterSwitchPage.waitForTimeout(100)
+  assert.equal(await cancelledAfterSwitchPage.evaluate(() => localStorage.getItem('hyperion-account-basket-v1')), null,
+    'A delayed cancellation never inserts the previous account’s items into the new account’s basket')
+  await cancelledAfterSwitchPage.close()
   const historyPage = await browser.newPage()
   await historyPage.route('**/*', route => ['localhost', '127.0.0.1', '[::1]'].includes(new URL(route.request().url()).hostname) ? route.continue() : route.abort())
   await historyPage.addInitScript(() => {

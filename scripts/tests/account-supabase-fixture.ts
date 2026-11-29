@@ -64,6 +64,8 @@ let releaseEntitlements: (() => void) | undefined
 export function releaseFixtureEntitlements() { releaseEntitlements?.(); releaseEntitlements = undefined }
 let releaseCheckoutOrders: (() => void) | undefined
 export function releaseFixtureCheckoutOrders() { releaseCheckoutOrders?.(); releaseCheckoutOrders = undefined }
+let releaseCheckoutCancellation: (() => void) | undefined
+export function releaseFixtureCheckoutCancellation() { releaseCheckoutCancellation?.(); releaseCheckoutCancellation = undefined }
 export function switchFixtureAccount() {
   user = { ...user, id: '22222222-2222-4222-8222-222222222222', email: 'other@example.invalid', user_metadata: { full_name: 'Other Member', company: '', school: '', track_category: 'ENGINE' } }
   for (const listener of authListeners) listener('SIGNED_IN', session())
@@ -173,6 +175,10 @@ export const supabase = {
   functions: {
     invoke: async (name: string, request: { body?: { action?: string; orderId?: string; claimId?: string; selection?: string; base64?: string; track?: string; mime?: string; enabled?: boolean } }) => {
       fixtureCalls.push({ action: `${name}:${request.body?.action ?? ''}`, data: request.body })
+      if (name === 'cancel-checkout' && localStorage.getItem('fixture-hold-checkout-cancel') === 'yes') {
+        localStorage.removeItem('fixture-hold-checkout-cancel')
+        return new Promise(resolve => { releaseCheckoutCancellation = () => resolve({ data: { status: 'cancelled' }, error: null }) })
+      }
       if (name === 'cancel-manual-checkout-claim') {
         if (request.body?.claimId !== '33333333-3333-4333-8333-333333333333'
           || localStorage.getItem('fixture-manual-claim') !== 'yes'
