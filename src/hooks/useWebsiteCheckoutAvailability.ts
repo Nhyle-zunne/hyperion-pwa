@@ -59,7 +59,9 @@ export function useWebsiteCheckoutAvailability(active = true) {
     if (!active) return
     void refreshWebsiteCheckoutAvailability()
     const refreshIfVisible = () => {
-      if (document.visibilityState === 'visible' && navigator.onLine !== false) void refreshWebsiteCheckoutAvailability()
+      if (document.visibilityState !== 'visible' || navigator.onLine === false) return
+      // Recheck immediately when payment instructions could currently be visible.
+      void refreshWebsiteCheckoutAvailability(useCheckoutAvailabilityStore.getState().enabled)
     }
     const refreshOnReconnect = () => {
       if (document.visibilityState === 'visible') void refreshWebsiteCheckoutAvailability(true)
