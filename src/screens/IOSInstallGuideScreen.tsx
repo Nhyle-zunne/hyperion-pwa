@@ -58,28 +58,26 @@ export default function IOSInstallGuideScreen() {
       </header>
       <InstallDeviceLinks active="ios" />
       <section aria-label="Installation steps with screenshots" style={{ marginBottom: '2rem' }}>
-        <div className="install-guide__carousel-controls">
-          <strong>↔ Swipe or use the arrows to view all six screenshots</strong>
+        <div className="install-guide__carousel">
+          <div ref={screenshotsRef} tabIndex={0} aria-label="Scrollable installation screenshots" style={{ display: 'flex', gap: '1rem', overflowX: 'auto', padding: '0 0 .8rem', scrollSnapType: 'x mandatory', WebkitOverflowScrolling: 'touch' }}>
+            {steps.map((step, index) => (
+              <article key={step.image} className="install-guide__ios-step" style={{ minWidth: 0, scrollSnapAlign: 'start', border: '1px solid var(--border)', borderRadius: 14, background: 'var(--bg-card)', overflow: 'hidden' }}>
+                <div style={{ padding: '.85rem .9rem', minHeight: 58, display: 'flex', alignItems: 'center', fontWeight: 850, lineHeight: 1.35, borderBottom: '1px solid var(--border)' }}>
+                  <span style={{ display: 'inline-grid', placeItems: 'center', width: 30, height: 30, flex: '0 0 30px', marginRight: '.55rem', borderRadius: 999, background: 'var(--accent)', color: 'white', fontSize: '.85rem' }}>{index + 1}</span>
+                  {step.title.replace(/^Step \d+ · /, '')}
+                </div>
+                <div style={{ padding: '.65rem', background: 'var(--bg-elevated)' }}>
+                  <img src={step.image} alt={step.alt} loading="lazy" style={{ display: 'block', width: '100%', height: 430, objectFit: 'contain', objectPosition: 'top center', borderRadius: 8, background: '#fff' }} />
+                </div>
+                <p style={{ margin: 0, padding: '.8rem .9rem 1rem', color: 'var(--text-muted)', fontSize: '.88rem', lineHeight: 1.5 }}>{step.text}</p>
+              </article>
+            ))}
+          </div>
           <div className="install-guide__carousel-buttons">
             <button type="button" aria-label="Previous installation screenshot" onClick={() => scrollScreenshots(-1)}>←</button>
             <button type="button" aria-label="Next installation screenshot" onClick={() => scrollScreenshots(1)}>→</button>
           </div>
         </div>
-        <div ref={screenshotsRef} tabIndex={0} aria-label="Scrollable installation screenshots" style={{ display: 'flex', gap: '1rem', overflowX: 'auto', padding: '0 0 .8rem', scrollSnapType: 'x mandatory', WebkitOverflowScrolling: 'touch' }}>
-          {steps.map((step, index) => (
-            <article key={step.image} className="install-guide__ios-step" style={{ minWidth: 0, scrollSnapAlign: 'start', border: '1px solid var(--border)', borderRadius: 14, background: 'var(--bg-card)', overflow: 'hidden' }}>
-              <div style={{ padding: '.85rem .9rem', minHeight: 58, display: 'flex', alignItems: 'center', fontWeight: 850, lineHeight: 1.35, borderBottom: '1px solid var(--border)' }}>
-                <span style={{ display: 'inline-grid', placeItems: 'center', width: 30, height: 30, flex: '0 0 30px', marginRight: '.55rem', borderRadius: 999, background: 'var(--accent)', color: 'white', fontSize: '.85rem' }}>{index + 1}</span>
-                {step.title.replace(/^Step \d+ · /, '')}
-              </div>
-              <div style={{ padding: '.65rem', background: 'var(--bg-elevated)' }}>
-                <img src={step.image} alt={step.alt} loading="lazy" style={{ display: 'block', width: '100%', height: 430, objectFit: 'contain', objectPosition: 'top center', borderRadius: 8, background: '#fff' }} />
-              </div>
-              <p style={{ margin: 0, padding: '.8rem .9rem 1rem', color: 'var(--text-muted)', fontSize: '.88rem', lineHeight: 1.5 }}>{step.text}</p>
-            </article>
-          ))}
-        </div>
-        <p style={{ color: 'var(--text-muted)', fontSize: '.8rem', margin: '.35rem 0 0' }}>Scroll horizontally to see the remaining steps.</p>
       </section>
       <section style={{ border: '1px solid var(--border)', borderRadius: 14, padding: 'clamp(1rem, 3vw, 1.5rem)', background: 'var(--bg-card)' }}>
         <h2 style={{ marginTop: 0, fontSize: '1.25rem' }}>Instructions</h2>

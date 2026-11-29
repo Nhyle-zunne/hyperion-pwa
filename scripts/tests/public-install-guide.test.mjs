@@ -77,5 +77,13 @@ test('iPhone screenshots offer visible next and previous controls', () => {
   assert.match(ios, /aria-label="Previous installation screenshot"/)
   assert.match(ios, /aria-label="Next installation screenshot"/)
   assert.match(ios, /scrollBy\(/)
-  assert.match(ios, /Swipe or use the arrows/)
+})
+
+test('Apple carousel arrows sit halfway down its sides without a separate instruction bar', () => {
+  assert.doesNotMatch(ios, /install-guide__carousel-controls|Swipe or use the arrows/)
+  assert.doesNotMatch(ios, /Scroll horizontally to see the remaining steps/)
+  assert.match(ios, /className="install-guide__carousel"/)
+  assert.match(ios, /ref=\{screenshotsRef\}[\s\S]*?className="install-guide__carousel-buttons"/)
+  assert.match(styles, /\.install-guide__carousel\s*\{[^}]*position:\s*relative/)
+  assert.match(styles, /\.install-guide__carousel-buttons\s*\{[^}]*position:\s*absolute;[^}]*top:\s*50%;[^}]*justify-content:\s*space-between/)
 })
