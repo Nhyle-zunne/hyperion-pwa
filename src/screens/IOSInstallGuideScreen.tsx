@@ -1,4 +1,5 @@
-import { useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
+import { InstallDeviceLinks } from './InstallGuideScreen'
 
 const steps = [
   {
@@ -40,22 +41,22 @@ const steps = [
 ]
 
 export default function IOSInstallGuideScreen() {
-  const navigate = useNavigate()
   return (
-    <main style={{ maxWidth: 1120, width: '100%', boxSizing: 'border-box', margin: '0 auto', padding: 'clamp(1rem, 4vw, 2rem)', color: 'var(--text)' }}>
-      <button type="button" className="btn btn-outline" onClick={() => navigate(-1)} style={{ marginBottom: '1rem' }}>← Back</button>
+    <main className="install-guide">
+      <Link to="/install" className="install-guide__back">← All devices</Link>
       <header style={{ marginBottom: '1.4rem' }}>
         <div style={{ color: 'var(--accent)', fontWeight: 900, letterSpacing: '.12em', fontSize: '.75rem' }}>HYPERION MARITIME · iOS / APPLE</div>
         <h1 style={{ margin: '.4rem 0', fontSize: 'clamp(1.6rem, 4vw, 2.2rem)' }}>Add Hyperion to your iPhone or iPad</h1>
         <p style={{ color: 'var(--text-muted)', lineHeight: 1.6, maxWidth: 760, marginBottom: 0 }}>On iPhone and iPad, Safari does not allow a website to trigger the Home Screen installation sheet automatically. Follow these six steps once to add Hyperion like an app.</p>
       </header>
+      <InstallDeviceLinks active="ios" />
       <section aria-label="Installation steps with screenshots" style={{ marginBottom: '2rem' }}>
         <div style={{ display: 'flex', gap: '1rem', overflowX: 'auto', padding: '0 0 .8rem', scrollSnapType: 'x mandatory', WebkitOverflowScrolling: 'touch' }}>
           {steps.map((step, index) => (
             <article key={step.image} style={{ flex: '0 0 min(78vw, 330px)', minWidth: 0, scrollSnapAlign: 'start', border: '1px solid var(--border)', borderRadius: 14, background: 'var(--bg-card)', overflow: 'hidden' }}>
               <div style={{ padding: '.85rem .9rem', minHeight: 58, display: 'flex', alignItems: 'center', fontWeight: 850, lineHeight: 1.35, borderBottom: '1px solid var(--border)' }}>
                 <span style={{ display: 'inline-grid', placeItems: 'center', width: 30, height: 30, flex: '0 0 30px', marginRight: '.55rem', borderRadius: 999, background: 'var(--accent)', color: 'white', fontSize: '.85rem' }}>{index + 1}</span>
-                {step.title.replace(/^Step \\d+ · /, '')}
+                {step.title.replace(/^Step \d+ · /, '')}
               </div>
               <div style={{ padding: '.65rem', background: 'var(--bg-elevated)' }}>
                 <img src={step.image} alt={step.alt} loading="lazy" style={{ display: 'block', width: '100%', height: 430, objectFit: 'contain', objectPosition: 'top center', borderRadius: 8, background: '#fff' }} />
