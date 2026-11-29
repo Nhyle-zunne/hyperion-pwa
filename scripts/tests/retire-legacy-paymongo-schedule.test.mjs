@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
 
-const migration = await readFile(new URL('../../supabase/migrations/20261129082051_retire_legacy_paymongo_schedule.sql', import.meta.url), 'utf8')
+const migration = await readFile(new URL('../../supabase/migrations/20261129090042_retire_legacy_paymongo_schedule.sql', import.meta.url), 'utf8')
 const db = new PGlite()
 try {
   await db.exec(`
