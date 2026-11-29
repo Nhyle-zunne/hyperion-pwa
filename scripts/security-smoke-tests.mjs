@@ -86,6 +86,7 @@ const bondStoreCardContent = await read('../src/components/BondStoreCardContent.
 const bondStoreCardStyles = await read('../src/components/BondStoreCardContent.css');
 const desktopAccountMenu = await read('../src/components/DesktopAccountMenu.tsx');
 const bottomNav = await read('../src/components/BottomNav.tsx');
+const installGuide = await read('../src/screens/InstallGuideScreen.tsx');
 const pendingBuyNow = await read('../src/lib/pendingBuyNow.ts');
 const oauthCallbackScreen = await read('../src/screens/OAuthCallbackScreen.tsx');
 const paywallDialog = await read('../src/components/PaywallDialog.tsx');
@@ -459,7 +460,7 @@ assert.ok(installHook.includes('export function getManualInstallInstructions()')
 assert.ok(installHook.includes('SamsungBrowser') && installHook.includes('Firefox on Android') && installHook.includes('Vivaldi on Android') && installHook.includes('Chrome on Android'), 'Mobile install guidance covers Samsung Internet, Firefox, Vivaldi, and Chrome');
 assert.ok(installHook.includes('Microsoft Edge') && installHook.includes('Google Chrome') && installHook.includes('Firefox on Windows') && installHook.includes('Safari on Mac') && installHook.includes('Add to Dock'), 'Desktop install guidance covers Edge, Chrome, Firefox, and Safari with platform-appropriate directions');
 assert.ok(installHook.includes('For this browser') && installHook.includes('Create shortcut'), 'Unrecognized browsers receive a universal fallback and supported-browser alternative');
-assert.ok(appDrawer.includes('getManualInstallInstructions()') && appDrawer.includes('desktopInstallNotice'), 'Desktop drawer explains the browser-menu install path when no native prompt is exposed');
+assert.ok(appDrawer.includes('path="/install"') && installGuide.includes('getManualInstallInstructions()') && installGuide.includes('The browser prompt was dismissed.') && installGuide.includes('Chrome or Edge'), 'Public computer install guide explains the browser-menu path when no native prompt is exposed');
 assert.ok(installPrompt.includes('getManualInstallInstructions()') && installPrompt.includes('{installMessage &&'), 'The install card displays manual-install guidance when the native prompt is unavailable');
 assert.ok(iosInstallGuide.includes('Keep the name Hyperion.') && iosInstallGuide.includes('Keep the app name as Hyperion.') && iosInstallGuide.includes('open the new Hyperion icon.'), 'iOS install instructions consistently tell users to name and launch the app as Hyperion');
 assert.ok(!iosInstallGuide.includes('Keep the app name as Hyperion Maritime.') && !iosInstallGuide.includes('Keep the name Hyperion Maritime.'), 'iOS install instructions do not contradict the requested Hyperion app name');

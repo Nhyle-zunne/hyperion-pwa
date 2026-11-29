@@ -70,6 +70,9 @@ const MasteredQuestionsScreen = lazy(() => import('./screens/MasteredQuestionsSc
 const VaultScreen = lazy(() => import('./screens/VaultScreen'))
 const SearchScreen = lazy(() => import('./screens/SearchScreen'))
 const StudyTimeScreen = lazy(() => import('./screens/StudyTimeScreen'))
+const InstallGuideScreen = lazy(() => import('./screens/InstallGuideScreen'))
+const AndroidInstallGuideScreen = lazy(() => import('./screens/InstallGuideScreen').then(module => ({ default: module.AndroidInstallGuideScreen })))
+const ComputerInstallGuideScreen = lazy(() => import('./screens/InstallGuideScreen').then(module => ({ default: module.ComputerInstallGuideScreen })))
 const IOSInstallGuideScreen = lazy(() => import('./screens/IOSInstallGuideScreen'))
 
 // Supabase may fall back to the configured Site URL (/) when the requested
@@ -147,7 +150,8 @@ export default function App() {
   const showPaywall = useUIStore((s) => s.showPaywall)
   const location = useLocation()
   const navigate = useNavigate()
-  const showOwnerContent = localOwnerReady || /^\/(account|auth|checkout|basket|orders|manual-payment|admin)(\/|$)/.test(location.pathname)
+  const isInstallGuide = location.pathname === '/install' || location.pathname.startsWith('/install/')
+  const showOwnerContent = localOwnerReady || isInstallGuide || /^\/(account|auth|checkout|basket|orders|manual-payment|admin)(\/|$)/.test(location.pathname)
   const [resumeSession, setResumeSession] = useState<{ mode: 'PRACTICE' | 'DRILL' | 'MOCK'; track: string | null; competenceId: string | null } | null>(null)
   useEffect(() => { if (!localOwnerReady) setResumeSession(null) }, [localOwnerReady])
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -721,7 +725,10 @@ export default function App() {
           <Route path="/vault" element={showTrackAccessCheck ? <div role="status" className="screen">Checking track license…</div> : <VaultScreen />} />
           <Route path="/search" element={showTrackAccessCheck ? <div role="status" className="screen">Checking track license…</div> : <SearchScreen />} />
           <Route path="/studytime" element={<StudyTimeScreen />} />
+          <Route path="/install" element={<InstallGuideScreen />} />
+          <Route path="/install/android" element={<AndroidInstallGuideScreen />} />
           <Route path="/install/ios" element={<IOSInstallGuideScreen />} />
+          <Route path="/install/computer" element={<ComputerInstallGuideScreen />} />
           <Route path="/streak" element={<StudyTimeScreen />} />
           <Route path="*" element={<TrackSelectionScreen />} />
         </Routes>
@@ -731,10 +738,10 @@ export default function App() {
       </main>
 
       {!hideNav && <BottomNav />}
-      <CookieConsent />
-      <AccountTrackCategoryPrompt />
-      {localOwnerReady && <ResultsProcessing />}
-      {localOwnerReady && resumeSession && <div role="presentation" style={{ position: 'fixed', inset: 0, zIndex: 5000, background: 'rgba(3,8,18,.72)', display: 'grid', placeItems: 'center', padding: 16, boxSizing: 'border-box' }}>
+      {!isInstallGuide && <CookieConsent />}
+      {!isInstallGuide && <AccountTrackCategoryPrompt />}
+      {!isInstallGuide && localOwnerReady && <ResultsProcessing />}
+      {!isInstallGuide && localOwnerReady && resumeSession && <div role="presentation" style={{ position: 'fixed', inset: 0, zIndex: 5000, background: 'rgba(3,8,18,.72)', display: 'grid', placeItems: 'center', padding: 16, boxSizing: 'border-box' }}>
         <section role="dialog" aria-modal="true" aria-labelledby="resume-learning-title" className="card" style={{ width: 'min(100%, 460px)', boxSizing: 'border-box', padding: 24, background: 'var(--bg-card)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: 14, boxShadow: '0 24px 70px rgba(0,0,0,.4)' }}>
           <h2 id="resume-learning-title" style={{ marginTop: 0 }}>{resumeSession.mode === 'MOCK' ? 'Resume your mock exam?' : resumeSession.mode === 'DRILL' ? 'Resume your drill?' : 'Resume your practice session?'}</h2>
           <p style={{ color: 'var(--text-muted)', lineHeight: 1.5 }}>Hyperion found an unfinished session saved to your account. You can continue where you left off.</p>
@@ -751,8 +758,8 @@ export default function App() {
           </div>
         </section>
       </div>}
-      {showPaywall && <PaywallDialog />}
-      <TrackPurchaseDialog />
+      {!isInstallGuide && showPaywall && <PaywallDialog />}
+      {!isInstallGuide && <TrackPurchaseDialog />}
     </div>
   )
 }
