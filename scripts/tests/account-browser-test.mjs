@@ -1821,6 +1821,7 @@ try {
   assert.equal(await historyPage.locator('.orders-entry').count(), 0, 'Previous account history stays hidden after a delayed refresh completes')
   assert.equal(await historyPage.locator('.orders-history-page > [role="status"]').count(), 0, 'No delayed payment banner is published to the next account')
   await historyPage.close()
+  await page.addInitScript(() => localStorage.setItem('fixture-admin', 'yes'))
   await page.route('**/api/question-bank/admin', route => {
     assert.equal(route.request().postDataJSON().action, 'inventory', 'Navigation only reads the synthetic inventory')
     return route.fulfill({ json: { configured: true, assets: [] } })
