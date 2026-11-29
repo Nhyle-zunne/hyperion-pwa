@@ -1,12 +1,13 @@
 import { localProgressReady } from '../../src/lib/localProgressIdentity'
 import { startLearningProgressSync } from '../../src/lib/progressSync'
 import { saveSessionSnapshot, getSessionSnapshot, loadSessionSnapshot, syncSessionArchives } from '../../src/lib/sessionArchive'
-import { fixtureUsers, fixtureCalls, fixturePauseArchives, fixtureReleaseArchives, fixtureSetUser, fixtureHoldNextRead, fixtureReleaseRead, fixtureHoldRecovery, fixtureReleaseRecovery } from './recovery-supabase-fixture'
+import { fixtureUsers, fixtureCalls, fixtureSessionReads, fixturePauseArchives, fixtureReleaseArchives, fixtureSetUser, fixtureHoldNextRead, fixtureReleaseRead, fixtureHoldRecovery, fixtureReleaseRecovery } from './recovery-supabase-fixture'
 import { recoveryQuestions } from './recovery-bank-fixture'
 import { useBookmarksStore } from '../../src/stores/bookmarksStore'
 import { usePracticeStore } from '../../src/stores/practiceStore'
 import { useLicenseStore } from '../../src/stores/licenseStore'
 import { useHistoryStore } from '../../src/stores/historyStore'
+import { observeLocalQuestionMastery, setQuestionMastered, useQuestionMasteryStore } from '../../src/stores/questionMasteryStore'
 
 const grant = (enabled: boolean, owner = localStorage.getItem('fixture-user') || fixtureUsers.a) => useLicenseStore.setState({ entitlementsVerified: true, cloudSyncVerified: true, entitlementUserId: owner, cloudSyncExpiresAt: enabled ? Date.now()+3600000 : 0, cloudTrackIds: enabled ? ['DECK_OIC_NW'] : [], isAllAccessUnlocked: false })
 useLicenseStore.setState({refreshCloudEntitlements: async () => {grant(localStorage.getItem('fixture-license') !== 'free')}, refreshCachedEntitlements: async () => {}})
@@ -17,6 +18,9 @@ const archiveEvents: {id: string; ownerId: string | null}[] = []
 window.addEventListener('hyperion:session-archive-saved', event => archiveEvents.push((event as CustomEvent<{id: string; ownerId: string | null}>).detail))
 Object.assign(window, { syncFixture: {
   ready: localProgressReady,
+  sessionReads: () => fixtureSessionReads,
+  masteryReady: () => useQuestionMasteryStore.getState().ready,
+  markMastered: (id: string) => setQuestionMastered(fixtureUsers.a, 'DECK_OIC_NW', id, true),
   calls: fixtureCalls, users: fixtureUsers,
   archiveEvents,
   saveDraft: (id: string, answer: number) => saveSessionSnapshot(id, {
@@ -58,4 +62,5 @@ grant(localStorage.getItem('fixture-license') !== 'free' && id !== null, id || u
   practice: () => usePracticeStore.getState(),
   history: () => useHistoryStore.getState(),
 } })
+observeLocalQuestionMastery()
 stop = startLearningProgressSync()

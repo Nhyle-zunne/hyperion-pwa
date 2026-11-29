@@ -6,6 +6,7 @@ export const fixtureUsers = { a: '11111111-1111-4111-8111-111111111111', b: '222
 let userId: string | null = localStorage.getItem('fixture-guest') === 'yes' ? null : localStorage.getItem('fixture-user') || fixtureUsers.a
 const listeners = new Set<(event: string, session: unknown) => void>()
 export const fixtureCalls: { userId: string; action: string; sessionId?: string; sessionIds?: string[] }[] = []
+export let fixtureSessionReads = 0
 let nextRecoveryGate: Promise<void> | null = null
 let releaseRecovery: (() => void) | undefined
 let recoverySkips=0
@@ -24,7 +25,10 @@ export function fixtureCloud(id = userId) { const raw = localStorage.getItem('fi
 export function fixtureSetUser(id: string | null) { userId = id; if(id){localStorage.setItem('fixture-user',id);localStorage.removeItem('fixture-guest')}else{localStorage.removeItem('fixture-user');localStorage.setItem('fixture-guest','yes')} for(const listener of listeners)listener(id?'SIGNED_IN':'SIGNED_OUT',session()) }
 const fixtureClient = {
   auth: {
-    getSession: async () => ({ data: { session: session() }, error: null }),
+    getSession: async () => {
+      fixtureSessionReads++
+      return { data: { session: session() }, error: null }
+    },
     onAuthStateChange: (listener: (event: string, session: unknown) => void) => { listeners.add(listener); return { data: { subscription: { unsubscribe: () => listeners.delete(listener) } } } }
   },
   functions: {

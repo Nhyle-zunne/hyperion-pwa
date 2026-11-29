@@ -97,6 +97,39 @@ try {
   assert.equal(savedDraft.answers[savedDraft.questions[0].id].selectedIndex, 0, 'Encrypted IndexedDB retains the latest answer after a skipped no-op write')
   assert.equal(savedDraft.finished, false, 'Draft remains locally resumable')
 
+  // A new paid account with no cloud bookmarks or marks should only read.
+  const blankContext = await browser.newContext()
+  const blank = await blankContext.newPage()
+  await blank.clock.install()
+  await blank.goto(process.env.HYPERION_RECOVERY_TEST_URL)
+  await blank.waitForFunction(() => window.syncFixture?.masteryReady() &&
+    (localStorage.getItem('hyperion:progress-upload-signature:' + window.syncFixture.users.a) ||
+      window.syncFixture.calls.some(call => call.action === 'write')))
+  await blank.clock.runFor(1200)
+  assert.deepEqual(await blank.evaluate(() => window.syncFixture.calls.map(call => call.action)), ['read'],
+    'An empty compact snapshot does not create a cloud row')
+  const authReads = await blank.evaluate(() => window.syncFixture.sessionReads())
+  await blank.evaluate(async () => {
+    window.syncFixture.study('local-history-usage')
+    await window.syncFixture.markMastered('local:free:device-only')
+  })
+  await blank.clock.runFor(1500)
+  assert.equal(await blank.evaluate(() => window.syncFixture.sessionReads()), authReads,
+    'Local history and Free Reviewer mastery do not wake cloud sync')
+  await blank.evaluate(async () => {
+    window.syncFixture.addBookmark()
+    await window.syncFixture.markMastered('D-F1-C1-014')
+  })
+  await blank.clock.runFor(1500)
+  await blank.waitForFunction(() => {
+    const saved = localStorage.getItem('fixture-cloud:' + window.syncFixture.users.a)
+    return saved && JSON.parse(saved).data.storage['hyperion-bookmarks'].includes('recovery-fixture-3')
+      && JSON.parse(saved).data.storage['hyperion-mastered']?.includes('D-F1-C1-014')
+  })
+  assert.equal(await blank.evaluate(() => window.syncFixture.calls.filter(call => call.action === 'write').length), 1,
+    'A real bookmark and mastery change sync in one compact write')
+  await blankContext.close()
+
   assert.deepEqual(external, [], 'Synthetic browser tests must not contact production services')
   console.log('PASS: local-only archives, legacy cloud reads, account isolation, versioned recovery and bounded restore retries.')
 } finally { await browser.close() }
