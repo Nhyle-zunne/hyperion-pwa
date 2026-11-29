@@ -63,10 +63,9 @@
 .install-guide__note { margin: 1rem 0 0; font-size: .9rem; line-height: 1.55; color: var(--text-muted); }
 .install-guide__panel .install-guide__note { margin-bottom: 0; }
 .install-guide__browser-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(1.3rem, 4vw, 3rem); margin-top: 1.6rem; }
-.install-guide__carousel-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; margin: 0 0 .9rem; padding: .75rem 1rem; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-card); }
-.install-guide__carousel-controls strong { font-size: .95rem; line-height: 1.45; }
-.install-guide__carousel-buttons { display: flex; gap: .5rem; }
-.install-guide__carousel-buttons button { width: 46px; height: 46px; border: 1px solid var(--accent); border-radius: 9px; background: var(--accent-soft); color: var(--accent); font-size: 1.5rem; font-weight: 800; cursor: pointer; }
+.install-guide__carousel { position: relative; }
+.install-guide__carousel-buttons { position: absolute; top: 50%; left: 1%; right: 1%; display: flex; justify-content: space-between; transform: translateY(-50%); pointer-events: none; }
+.install-guide__carousel-buttons button { width: 52px; height: 52px; border: 1px solid var(--accent); border-radius: 50%; background: var(--bg-card); color: var(--accent); font-size: 1.5rem; font-weight: 800; cursor: pointer; pointer-events: auto; touch-action: manipulation; box-shadow: 0 2px 12px rgba(0, 0, 0, .18); }
 .install-guide__carousel-buttons button:hover, .install-guide__carousel-buttons button:focus-visible { background: var(--accent); color: white; outline-offset: 3px; }
 .install-guide__ios-step { flex: 0 0 28%; }
 
