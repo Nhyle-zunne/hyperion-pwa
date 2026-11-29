@@ -45,7 +45,10 @@ try {
   await categoryDialog.getByRole('button', { name: /GMDSS/ }).click()
   await categoryDialog.getByRole('button', { name: 'SAVE TRACK CATEGORY' }).click()
   await categoryDialog.waitFor({ state: 'hidden' })
-  assert.deepEqual(await categoryPage.getByTitle('Self-selected account category (not a license)').allTextContents(), ['DECK', 'GMDSS'])
+  const categoryTags = categoryPage.getByTitle('Self-selected account category (not a license)')
+  await categoryTags.filter({ hasText: /^DECK$/ }).waitFor()
+  await categoryTags.filter({ hasText: /^GMDSS$/ }).waitFor()
+  assert.deepEqual(await categoryTags.allTextContents(), ['DECK', 'GMDSS'])
   for (const width of [1920, 390]) {
     await categoryPage.setViewportSize({ width, height: 1080 })
     const heading = await categoryPage.getByRole('heading', { name: 'Synthetic Member', exact: true }).boundingBox()

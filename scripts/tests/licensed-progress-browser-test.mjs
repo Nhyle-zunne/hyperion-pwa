@@ -167,5 +167,43 @@ try{
  assert.ok(await np.evaluate(()=>window.syncFixture.history().entries.some(x=>x.id==='public-only-local')))
  assert.equal(await np.evaluate(()=>window.syncFixture.calls.length),0)
  await publicOnly.close()
+ // A local mastery database problem must not block existing bookmark sync.
+ const bookmarkOnly = await browser.newContext()
+ await bookmarkOnly.route('**/*', route => ['localhost', '127.0.0.1', '[::1]'].includes(new URL(route.request().url()).hostname) ? route.continue() : route.abort())
+ await bookmarkOnly.addInitScript(() => {
+   const open = IDBFactory.prototype.open
+   IDBFactory.prototype.open = function(name, ...args) {
+     if (name === 'hyperion-question-mastery') throw new DOMException('Synthetic mastery storage failure', 'UnknownError')
+     return open.call(this, name, ...args)
+   }
+   const owner = '11111111-1111-4111-8111-111111111111'
+   localStorage.setItem('fixture-user', owner)
+   localStorage.setItem('fixture-license', 'paid')
+   localStorage.setItem('fixture-cloud:' + owner, JSON.stringify({
+     updated_at: new Date().toISOString(),
+     data: { version: 1, savedAt: 0, activeSessionChangedAt: 0, changedSections: [], activeSession: null,
+       storage: {
+         'hyperion-bookmarks': JSON.stringify({ version: 0, state: { items: [] } }),
+         'hyperion-progress-deletions': JSON.stringify({ version: 1, bookmarks: {} }),
+         'hyperion-mastered': JSON.stringify([{ track_id: 'DECK_OIC_NW', question_id: 'D-F1-C1-014', mastered: true, changed_at_ms: 100 }])
+       } }
+   }))
+ })
+ const bp = await bookmarkOnly.newPage()
+ await bp.clock.install()
+ await bp.goto(process.env.HYPERION_RECOVERY_TEST_URL)
+ await bp.waitForFunction(() => window.syncFixture?.calls.some(call => call.action === 'read') &&
+   localStorage.getItem('hyperion:progress-upload-signature:' + window.syncFixture.users.a))
+ await bp.clock.fastForward(1000)
+ assert.equal(await bp.evaluate(() => window.syncFixture.calls.filter(call => call.action === 'write').length), 0,
+   'Hydrating an unchanged cloud mastery sidecar does not cause a write')
+ await bp.evaluate(() => window.syncFixture.addBookmark())
+ await bp.waitForFunction(() => window.syncFixture.bookmarks().includes('recovery-fixture-3'))
+ await bp.clock.fastForward(1000)
+ await bp.waitForFunction(() => JSON.parse(localStorage.getItem('fixture-cloud:' + window.syncFixture.users.a))
+   ?.data.storage['hyperion-bookmarks']?.includes('recovery-fixture-3'), null, { timeout: 5000 })
+ const storage = await bp.evaluate(() => JSON.parse(localStorage.getItem('fixture-cloud:' + window.syncFixture.users.a)).data.storage)
+ assert.equal(JSON.parse(storage['hyperion-mastered'])[0].question_id, 'D-F1-C1-014')
+ await bookmarkOnly.close()
  console.log('PASS: guest/free zero calls; local reload; purchase/renewal merge; expiry/revocation mid-batch; offline account isolation and guest archive ownership.')
 }finally{await browser.close()}

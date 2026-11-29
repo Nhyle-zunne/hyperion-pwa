@@ -132,9 +132,13 @@ export async function mergeCloudQuestionMastery(owner: string, raw: string | nul
     }
   }
   await tx.done
-  if (changed && activeOwner?.owner === owner) {
-    publishMarks(activeOwner, await readMarks(activeOwner))
-    notifyLocalEdit?.()
+  const active = activeOwner
+  if (changed && active?.owner === owner) {
+    const marks = await readMarks(active)
+    if (active === activeOwner) {
+      publishMarks(active, marks)
+      notifyLocalEdit?.()
+    }
   }
   return serializeCloudMastery(combined)
 }

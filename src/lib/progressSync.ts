@@ -259,14 +259,18 @@ function progressSignature(snapshot: LearningProgressSnapshot): string {
   return JSON.stringify(projectBookmarkSnapshot(snapshot).storage)
 }
 
-// A large local mastery history must not prevent bookmarks from reaching cloud.
-// Null preserves the previous cloud mastery value in the server's update trigger.
+function isLocalMasteryFailure(error: unknown): boolean {
+  return error instanceof DOMException || isMasteryCloudCapacityError(error)
+}
+
+// Use the last cloud value when local mastery storage is unavailable or full.
 async function withCloudMastery(userId: string, snapshot: LearningProgressSnapshot): Promise<LearningProgressSnapshot> {
   let mastered: string | null
   try {
-    mastered = await exportCloudQuestionMastery(userId)
+    const marks = await exportCloudQuestionMastery(userId)
+    mastered = marks === '[]' ? null : marks
   } catch (error) {
-    if (!isMasteryCloudCapacityError(error)) throw error
+    if (!isLocalMasteryFailure(error)) throw error
     mastered = null
   }
   return { ...snapshot, storage: { ...snapshot.storage, 'hyperion-mastered': mastered } } as LearningProgressSnapshot
@@ -276,8 +280,8 @@ async function mergeCloudMasteryWithoutBlockingBookmarks(userId: string, raw: st
   try {
     await mergeCloudQuestionMastery(userId, raw)
   } catch (error) {
-    // The merge already saved its timestamped marks locally before serialization.
-    if (!isMasteryCloudCapacityError(error)) throw error
+    // Invalid remote data still fails validation. Local storage failures leave bookmarks independent.
+    if (!isLocalMasteryFailure(error)) throw error
   }
 }
 
@@ -1235,10 +1239,8 @@ async function initializeUserInternal(userId: string, force: boolean, epoch: num
     }
   } else if (remoteSnapshot && owner === userId && !localDirty) {
     snapshotToApply = mergeCloudBookmarks(localSnapshot, remoteSnapshot)
-    shouldUpload = progressSignature(snapshotToApply) !== progressSignature(remoteSnapshot)
   } else if (remoteSnapshot && (owner == null || localDirty)) {
     snapshotToApply = mergeCloudBookmarks(localSnapshot, remoteSnapshot)
-    shouldUpload = progressSignature(snapshotToApply) !== progressSignature(remoteSnapshot)
   } else {
     // First login migrates this device's local progress. Existing owner data is kept
     // when a cloud row does not exist, which also recovers from a server-side outage.
@@ -1253,7 +1255,10 @@ async function initializeUserInternal(userId: string, force: boolean, epoch: num
     if (remoteSnapshot) await mergeCloudMasteryWithoutBlockingBookmarks(userId, remoteSnapshot.storage?.['hyperion-mastered'])
     if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
     const localCloudSnapshot = await withCloudMastery(userId, snapshotToApply)
-    if (remoteSnapshot) shouldUpload = shouldUpload || progressSignature(localCloudSnapshot) !== progressSignature(remoteSnapshot)
+    if (remoteSnapshot) {
+      const outgoing = projectBookmarkUploadWithMastery(localCloudSnapshot, localCloudSnapshot, remoteSnapshot)
+      shouldUpload = progressSignature(outgoing) !== progressSignature(remoteSnapshot)
+    }
   } catch (error) {
     if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
     // Keep this device usable, but never silently mark failed encrypted restoration

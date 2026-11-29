@@ -12,6 +12,8 @@ Updated 29 November 2026, Philippines. The production project is `hyperion-marit
 | Cached egress | Billing-period usage pending | 5 GB/month |
 | Edge Function invocations | Billing-period usage pending | 500,000/month |
 | Auth monthly active users | Billing-period usage pending | 50,000 MAU |
+| Log ingestion | 0.386 GB in the 6 November usage export | 1 GB/month |
+| Log queries | 94.416 GB in the 6 November usage export | 100 GB/month at the included ingest allowance |
 
 The database measured 738,244,275 bytes before the one-time cleanup. The live verification found 366 current progress rows, zero historical revisions and zero session archives. Every current row used the version-1 bookmark-only format, and the database trigger and row-level security were enabled. The approved cleanup is complete. Keep all 235 existing Storage objects unless a separate dependency audit establishes that they can be removed.
 
@@ -31,10 +33,11 @@ Supabase retains accounts, payments, license records, eligible bookmarks with th
 ## Usage and compute checks
 
 - Export the organization's actual uncached and cached egress, billable Edge invocations, Auth MAU and Storage usage from **Billing → Usage** across a representative billing period. Include the added egress for regular offsite backups. Check a post-rollout period so requests from old client and function versions can be identified.
+- Review Log Ingestion and Log Query separately. The 6 November export was an early sample of the 3 November to 3 December billing cycle and already showed 94.416 GB of Log Query against today's 100 GB Free allowance. Obtain a fresh export and use the [diagnostic log runbook](diagnostic-log-searches.md) to keep future queries narrow.
 - In **Observability**, inspect at least seven representative post-rollout days, including peaks and Google Play reconciliation. Record the lowest Disk I/O Budget balance, CPU and I/O wait, RAM and swap, read/write IOPS, throughput, and errors or timeouts. Compare with the current Nano limits and retain margin for bursts.
 - Run the read-only reports [Free quota headroom](../supabase/reports/free-tier-readiness.sql), [Nano I/O readiness](../supabase/reports/nano-io-readiness.sql), and [daily database trends](../supabase/reports/nano-daily-usage-trends.sql). The daily job samples aggregate counters at 08:10 Manila time and retains 45 days. Two samples with the same counter reset times can show a rate. Billing records and infrastructure metrics remain the sources for billed egress and Disk I/O Budget.
 
-[Supabase usage](https://supabase.com/docs/guides/platform/billing-on-supabase) · [Compute and disk](https://supabase.com/docs/guides/platform/compute-and-disk)
+[Supabase usage](https://supabase.com/docs/guides/platform/billing-on-supabase) · [Log Query limits](https://supabase.com/docs/guides/platform/manage-your-usage/logs-query) · [Compute and disk](https://supabase.com/docs/guides/platform/compute-and-disk)
 
 ## Application acceptance and change window
 
