@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { InstallDeviceLinks } from './InstallGuideScreen'
 
@@ -41,19 +42,32 @@ const steps = [
 ]
 
 export default function IOSInstallGuideScreen() {
+  const screenshotsRef = useRef<HTMLDivElement>(null)
+  const scrollScreenshots = (direction: -1 | 1) => {
+    const container = screenshotsRef.current
+    if (container) container.scrollBy({ left: direction * container.clientWidth * .65, behavior: 'smooth' })
+  }
+
   return (
     <main className="install-guide">
       <Link to="/install" className="install-guide__back">← All devices</Link>
       <header style={{ marginBottom: '1.4rem' }}>
         <div style={{ color: 'var(--accent)', fontWeight: 900, letterSpacing: '.12em', fontSize: '.75rem' }}>HYPERION MARITIME · iOS / APPLE</div>
         <h1 style={{ margin: '.4rem 0', fontSize: 'clamp(1.6rem, 4vw, 2.2rem)' }}>Add Hyperion to your iPhone or iPad</h1>
-        <p style={{ color: 'var(--text-muted)', lineHeight: 1.6, maxWidth: 760, marginBottom: 0 }}>On iPhone and iPad, Safari does not allow a website to trigger the Home Screen installation sheet automatically. Follow these six steps once to add Hyperion like an app.</p>
+        <p style={{ color: 'var(--text-muted)', lineHeight: 1.6, maxWidth: '90%', marginBottom: 0 }}>On iPhone and iPad, Safari does not allow a website to trigger the Home Screen installation sheet automatically. Follow these six steps once to add Hyperion like an app.</p>
       </header>
       <InstallDeviceLinks active="ios" />
       <section aria-label="Installation steps with screenshots" style={{ marginBottom: '2rem' }}>
-        <div style={{ display: 'flex', gap: '1rem', overflowX: 'auto', padding: '0 0 .8rem', scrollSnapType: 'x mandatory', WebkitOverflowScrolling: 'touch' }}>
+        <div className="install-guide__carousel-controls">
+          <strong>↔ Swipe or use the arrows to view all six screenshots</strong>
+          <div className="install-guide__carousel-buttons">
+            <button type="button" aria-label="Previous installation screenshot" onClick={() => scrollScreenshots(-1)}>←</button>
+            <button type="button" aria-label="Next installation screenshot" onClick={() => scrollScreenshots(1)}>→</button>
+          </div>
+        </div>
+        <div ref={screenshotsRef} tabIndex={0} aria-label="Scrollable installation screenshots" style={{ display: 'flex', gap: '1rem', overflowX: 'auto', padding: '0 0 .8rem', scrollSnapType: 'x mandatory', WebkitOverflowScrolling: 'touch' }}>
           {steps.map((step, index) => (
-            <article key={step.image} style={{ flex: '0 0 min(78vw, 330px)', minWidth: 0, scrollSnapAlign: 'start', border: '1px solid var(--border)', borderRadius: 14, background: 'var(--bg-card)', overflow: 'hidden' }}>
+            <article key={step.image} className="install-guide__ios-step" style={{ minWidth: 0, scrollSnapAlign: 'start', border: '1px solid var(--border)', borderRadius: 14, background: 'var(--bg-card)', overflow: 'hidden' }}>
               <div style={{ padding: '.85rem .9rem', minHeight: 58, display: 'flex', alignItems: 'center', fontWeight: 850, lineHeight: 1.35, borderBottom: '1px solid var(--border)' }}>
                 <span style={{ display: 'inline-grid', placeItems: 'center', width: 30, height: 30, flex: '0 0 30px', marginRight: '.55rem', borderRadius: 999, background: 'var(--accent)', color: 'white', fontSize: '.85rem' }}>{index + 1}</span>
                 {step.title.replace(/^Step \d+ · /, '')}
@@ -65,7 +79,7 @@ export default function IOSInstallGuideScreen() {
             </article>
           ))}
         </div>
-        <p style={{ color: 'var(--text-muted)', fontSize: '.8rem', margin: '.35rem 0 0' }}>Swipe horizontally from left to right to view all six screenshots.</p>
+        <p style={{ color: 'var(--text-muted)', fontSize: '.8rem', margin: '.35rem 0 0' }}>Scroll horizontally to see the remaining steps.</p>
       </section>
       <section style={{ border: '1px solid var(--border)', borderRadius: 14, padding: 'clamp(1rem, 3vw, 1.5rem)', background: 'var(--bg-card)' }}>
         <h2 style={{ marginTop: 0, fontSize: '1.25rem' }}>Instructions</h2>

@@ -48,3 +48,34 @@ test('mobile installation steps leave room for the fixed app navigation', () => 
 test('Apple screenshot headings do not repeat their numbered badges', () => {
   assert.ok(ios.includes("step.title.replace(/^Step \\d+ · /, '')"))
 })
+
+test('device chooser drops the unnecessary sign-in note and uses most of the screen width', () => {
+  assert.doesNotMatch(chooser, /Free to install\. No sign-in is required to view these instructions\./)
+  assert.match(styles, /\.install-guide\s*\{[^}]*width:\s*96%/)
+  assert.doesNotMatch(styles, /width:\s*min\(100%,\s*1080px\)/)
+})
+
+test('Android shows centered install buttons above both sets of instructions', () => {
+  const android = chooser.slice(chooser.indexOf('export function AndroidInstallGuideScreen'), chooser.indexOf('export function ComputerInstallGuideScreen'))
+  assert.match(android, /GooglePlayBadge/)
+  assert.match(android, /ADD TO HOME SCREEN/)
+  assert.match(android, /Search.*Hyperion Maritime Reviewer/s)
+  assert.ok(android.indexOf('<GooglePlayBadge />') < android.indexOf('Search'))
+  const homeScreen = android.slice(android.indexOf('OPTION 2'))
+  assert.ok(homeScreen.indexOf('ADD TO HOME SCREEN') < homeScreen.indexOf('<ol'))
+  assert.match(styles, /\.install-guide__badge\s*\{[^}]*margin:\s*[^;]*auto/)
+  assert.match(styles, /\.install-guide__action\s*\{[^}]*display:\s*block;[^}]*margin:\s*[^;]*auto/)
+})
+
+test('computer install badge sits centered inside Chrome or Edge instructions', () => {
+  const computer = chooser.slice(chooser.indexOf('export function ComputerInstallGuideScreen'))
+  assert.match(computer, /<h3>Chrome or Edge<\/h3>[\s\S]*?<DesktopInstallBadge[\s\S]*?<ol className="install-guide__steps"/)
+  assert.match(styles, /\.install-guide__badge\s*\{[^}]*margin:\s*[^;]*auto/)
+})
+
+test('iPhone screenshots offer visible next and previous controls', () => {
+  assert.match(ios, /aria-label="Previous installation screenshot"/)
+  assert.match(ios, /aria-label="Next installation screenshot"/)
+  assert.match(ios, /scrollBy\(/)
+  assert.match(ios, /Swipe or use the arrows/)
+})

@@ -52,7 +52,6 @@ export default function InstallGuideScreen() {
     </header>
     <h2 className="install-guide__section-title">Select your device</h2>
     <InstallDeviceLinks />
-    <p className="install-guide__note">Free to install. No sign-in is required to view these instructions.</p>
   </main>
 }
 
@@ -75,6 +74,18 @@ export function AndroidInstallGuideScreen() {
   const [message, setMessage] = useState('')
 
   const installWebsite = async () => {
+    if (!isAndroid) {
+      setMessage('Open this guide on your Android phone or tablet to add Hyperion to its Home Screen.')
+      return
+    }
+    if (installed) {
+      setMessage('Hyperion is already installed on this device.')
+      return
+    }
+    if (!canNativePrompt) {
+      setMessage('Your browser does not offer a one-tap install here. Follow the steps below to add Hyperion to your Home Screen.')
+      return
+    }
     setBusy(true)
     setMessage('')
     try {
@@ -89,18 +100,20 @@ export function AndroidInstallGuideScreen() {
       <section className="install-guide__panel">
         <span className="install-guide__option-label">OPTION 1</span>
         <h2>Get the Android app</h2>
-        <p>Open Google Play, install Hyperion Maritime Reviewer, then tap Open.</p>
         <div className="install-guide__badge"><GooglePlayBadge /></div>
+        <ol className="install-guide__steps">
+          <li>Open the <strong>Google Play Store</strong> on your Android device, or tap the button above.</li>
+          <li>Search for <strong>Hyperion Maritime Reviewer</strong>.</li>
+          <li>Tap <strong>Install</strong>, then <strong>Open</strong> to start using the app.</li>
+        </ol>
       </section>
       <section className="install-guide__panel">
         <span className="install-guide__option-label">OPTION 2</span>
         <h2>Add the website to your Home Screen</h2>
-        <p>Open <a href="https://hyperionmaritime.org">hyperionmaritime.org</a> on your Android device.</p>
-        {isAndroid && !installed && canNativePrompt && <button type="button" className="btn btn-primary install-guide__action" disabled={busy} onClick={() => void installWebsite()}>{busy ? 'Opening install prompt…' : 'Install Hyperion now'}</button>}
-        {isAndroid && installed && <p role="status" className="install-guide__note">Hyperion is already installed on this device.</p>}
+        <button type="button" className="btn btn-primary install-guide__action" disabled={busy} onClick={() => void installWebsite()}>{busy ? 'Opening install prompt…' : 'ADD TO HOME SCREEN'}</button>
         {message && <p role="status" className="install-guide__note">{message}</p>}
         <ol className="install-guide__steps">
-          <li>Open Hyperion in <strong>Chrome</strong> (or Samsung Internet).</li>
+          <li>Open <a href="https://hyperionmaritime.org">hyperionmaritime.org</a> in <strong>Chrome</strong> (or Samsung Internet) on your Android phone or tablet.</li>
           <li>Tap your browser's <strong>menu (⋮)</strong>.</li>
           <li>Select <strong>Install app</strong> or <strong>Add to Home screen</strong>. Samsung Internet may show <strong>Add page to</strong>.</li>
           <li>Confirm, then open the Hyperion icon from your Home Screen.</li>
@@ -130,12 +143,12 @@ export function ComputerInstallGuideScreen() {
     <section className="install-guide__panel install-guide__panel--full">
       <h2>Install from your browser</h2>
       <p>Open <a href="https://hyperionmaritime.org">hyperionmaritime.org</a> on the computer you want to install it on.</p>
-      {!isAndroid && !isIos && !installed && <div className="install-guide__badge"><DesktopInstallBadge busy={busy} disabled={busy} onClick={() => void installWebsite()} /></div>}
-      {!isAndroid && !isIos && installed && <p role="status" className="install-guide__note">Hyperion is already installed on this device.</p>}
-      {message && <p role="status" className="install-guide__note">{message}</p>}
       <div className="install-guide__browser-grid">
         <div>
           <h3>Chrome or Edge</h3>
+          {!isAndroid && !isIos && !installed && <div className="install-guide__badge"><DesktopInstallBadge busy={busy} disabled={busy} onClick={() => void installWebsite()} /></div>}
+          {!isAndroid && !isIos && installed && <p role="status" className="install-guide__note">Hyperion is already installed on this device.</p>}
+          {message && <p role="status" className="install-guide__note">{message}</p>}
           <ol className="install-guide__steps">
             <li>Open Hyperion in Chrome or Microsoft Edge.</li>
             <li>Click the <strong>Install</strong> icon near the address bar, if shown.</li>
