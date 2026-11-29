@@ -13,13 +13,13 @@ import DesktopAccountMenu from '../../src/components/DesktopAccountMenu'
 import BasketScreen from '../../src/screens/BasketScreen'
 import AdminQrCheckoutScreen from '../../src/screens/AdminQrCheckoutScreen'
 import OrdersPaymentHistoryScreen from '../../src/screens/OrdersPaymentHistoryScreen'
-import { fixtureCalls, releaseFixtureEntitlements, switchFixtureAccount, clearFixtureTrackCategory, releaseFixtureHeldNullSession, emitFixtureAuth } from '../../src/lib/supabase'
+import { fixtureCalls, releaseFixtureEntitlements, releaseFixtureCheckoutOrders, releaseFixtureCheckoutCancellation, switchFixtureAccount, clearFixtureTrackCategory, releaseFixtureHeldNullSession, emitFixtureAuth } from '../../src/lib/supabase'
 import StudyTimeScreen from '../../src/screens/StudyTimeScreen'
 import { useStudyTimeStore } from '../../src/stores/studyTimeStore'
 import '../../src/index.css'
 
 Object.assign(window, {
-  releaseFixtureEntitlements, switchFixtureAccount, clearFixtureTrackCategory, releaseFixtureHeldNullSession, emitFixtureAuth,
+  releaseFixtureEntitlements, releaseFixtureCheckoutOrders, releaseFixtureCheckoutCancellation, switchFixtureAccount, clearFixtureTrackCategory, releaseFixtureHeldNullSession, emitFixtureAuth,
   accountFixtureCalls: fixtureCalls, beginFixtureLoading: beginPageLoading,
   setFixtureOfflineLicense: (enabled: boolean) => useLicenseStore.setState({
     entitlementUserId: enabled ? '11111111-1111-4111-8111-111111111111' : null,

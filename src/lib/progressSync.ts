@@ -812,7 +812,7 @@ function noteLocalChange(section: ProgressSection = 'other'): void {
       void writeEncryptedPersistedValue(accountCacheKey(owner), JSON.stringify(captureSnapshot()), owner).catch(() => undefined)
     }, 250)
   }
-  if (activeUserId && cloudReady && activeUserId === owner) scheduleUpload()
+  if (section === 'bookmarks' && activeUserId && activeUserId === owner) scheduleUpload()
 }
 
 function scheduleUpload(delay = 800): void {
@@ -1224,7 +1224,7 @@ async function initializeUserInternal(userId: string, force: boolean, epoch: num
     : captured
   const remoteSnapshot = row && isSnapshot(row.data) ? row.data : null
   cloudSnapshot = remoteSnapshot
-  let shouldUpload = false
+  let shouldUpload: boolean
   let snapshotToApply: LearningProgressSnapshot
 
   if (owner && owner !== userId) {
@@ -1235,7 +1235,6 @@ async function initializeUserInternal(userId: string, force: boolean, epoch: num
     } else {
       await clearLocalProgress()
       snapshotToApply = captureSnapshot()
-      shouldUpload = true
     }
   } else if (remoteSnapshot && owner === userId && !localDirty) {
     snapshotToApply = mergeCloudBookmarks(localSnapshot, remoteSnapshot)
@@ -1245,7 +1244,6 @@ async function initializeUserInternal(userId: string, force: boolean, epoch: num
     // First login migrates this device's local progress. Existing owner data is kept
     // when a cloud row does not exist, which also recovers from a server-side outage.
     snapshotToApply = localSnapshot
-    shouldUpload = true
   }
 
   try {
@@ -1258,6 +1256,13 @@ async function initializeUserInternal(userId: string, force: boolean, epoch: num
     if (remoteSnapshot) {
       const outgoing = projectBookmarkUploadWithMastery(localCloudSnapshot, localCloudSnapshot, remoteSnapshot)
       shouldUpload = progressSignature(outgoing) !== progressSignature(remoteSnapshot)
+    } else {
+      // A first visit needs no cloud row until this account has something to sync.
+      const storage = projectBookmarkSnapshot(localCloudSnapshot).storage
+      const bookmarks = parseJson<{ state?: { items?: unknown[] } }>(storage['hyperion-bookmarks'])
+      const deletions = parseJson<{ bookmarks?: Record<string, unknown> }>(storage['hyperion-progress-deletions'])
+      shouldUpload = Boolean(bookmarks?.state?.items?.length ||
+        Object.keys(deletions?.bookmarks ?? {}).length || storage['hyperion-mastered'])
     }
   } catch (error) {
     if (generation !== currentGeneration || !canSyncCloudProgress(userId)) return
@@ -1416,10 +1421,10 @@ export function startLearningProgressSync(): () => void {
   window.addEventListener('hyperion:progress-local-change', handleMockPlanChange)
   window.addEventListener('hyperion:practice-progress-saved', handleSavedPracticeChange)
   const handleMasteryChange = (event: Event) => {
-    if ((event as CustomEvent<{ owner?: string }>).detail?.owner === activeUserId) {
-      noteLocalChange('other')
-      if (activeUserId) scheduleLegacyMasteryReconcile(activeUserId)
-    }
+    const detail = (event as CustomEvent<{ owner?: string; cloudChanged?: boolean }>).detail
+    if (!activeUserId || detail?.owner !== activeUserId) return
+    if (detail.cloudChanged) scheduleUpload()
+    scheduleLegacyMasteryReconcile(activeUserId)
   }
   window.addEventListener('hyperion:mastery-local-change', handleMasteryChange)
   const unsubscribeMastery = useQuestionMasteryStore.subscribe((state, previous) => {

@@ -64,7 +64,7 @@ export function masteryQuestionLabel(questionId: string): string {
 
 type ActiveOwner = { owner: Owner }
 let activeOwner: ActiveOwner | undefined
-let notifyLocalEdit: (() => void) | undefined
+let notifyMarksChanged: ((cloudChanged?: boolean) => void) | undefined
 
 async function readMarks(active: ActiveOwner): Promise<MasteryRecord[]> {
   return (await openMasteryDB()).getAllFromIndex('marks', 'owner', active.owner ?? '')
@@ -97,7 +97,7 @@ export async function setQuestionMastered(owner: Owner, track: TrackId, id: stri
   await tx.done
   if (active !== activeOwner) return
   useQuestionMasteryStore.setState(({ records }) => ({ records: { ...records, [key(track, id)]: mark } }))
-  notifyLocalEdit?.()
+  notifyMarksChanged?.(isCloudMasteryMark(mark))
 }
 
 function isAtLeastAsRecent(incoming: MasteryChange, current: MasteryChange): boolean {
@@ -137,7 +137,7 @@ export async function mergeCloudQuestionMastery(owner: string, raw: string | nul
     const marks = await readMarks(active)
     if (active === activeOwner) {
       publishMarks(active, marks)
-      notifyLocalEdit?.()
+      notifyMarksChanged?.()
     }
   }
   return serializeCloudMastery(combined)
@@ -174,7 +174,7 @@ async function promoteLegacyMarks(questions: Question[], free: boolean, active: 
   await tx.done
   if (moved && active === activeOwner) {
     publishMarks(active, await readMarks(active))
-    notifyLocalEdit?.()
+    notifyMarksChanged?.(true)
   }
 }
 
@@ -230,9 +230,13 @@ export function observeLocalQuestionMastery(): () => void {
     if (activeOwner) refreshLocal(activeOwner)
   }
 
-  notifyLocalEdit = () => {
+  notifyMarksChanged = cloudChanged => {
     channel?.postMessage(activeOwner?.owner)
-    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('hyperion:mastery-local-change', { detail: { owner: activeOwner?.owner } }))
+    if (cloudChanged !== undefined && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('hyperion:mastery-local-change', {
+        detail: { owner: activeOwner?.owner, cloudChanged }
+      }))
+    }
   }
   if (channel) {
     channel.onmessage = ({ data }) => {
@@ -244,7 +248,7 @@ export function observeLocalQuestionMastery(): () => void {
 
   return () => {
     activeOwner = undefined
-    notifyLocalEdit = undefined
+    notifyMarksChanged = undefined
     unsubscribeIdentity()
     channel?.close()
   }

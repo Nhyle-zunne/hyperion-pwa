@@ -259,7 +259,8 @@ assert.ok(adminQrScreen.includes("functions.invoke('create-manual-checkout-claim
   adminQrScreen.includes('messengerTab.location.replace(messengerUrl)') &&
   !adminQrScreen.includes('window.location.assign(messengerUrl)') &&
   adminQrScreen.includes('https://m.me/HyperionMaritime'), 'QR checkout auto-records one claim and prevents repeat proof submissions before opening Messenger');
-assert.ok(basketScreen.includes('fetchPendingLifetimeOrders(supabase, session.user.id)') &&
+assert.ok(basketScreen.includes('const owner = session.user.id') &&
+  basketScreen.includes('fetchPendingLifetimeOrders(supabase, owner)') &&
   basketScreen.includes('pendingLifetimeOrders.map(order =>') &&
   basketScreen.includes('RESUME UNAVAILABLE') &&
   basketScreen.includes('Lifetime Access)'), 'Pending Lifetime purchases appear alongside existing timed Resume Checkout controls');
