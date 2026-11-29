@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { InstallDeviceLinks } from './InstallGuideScreen'
 
@@ -43,6 +43,22 @@ const steps = [
 
 export default function IOSInstallGuideScreen() {
   const screenshotsRef = useRef<HTMLDivElement>(null)
+  const [canScrollPrevious, setCanScrollPrevious] = useState(false)
+  const [canScrollNext, setCanScrollNext] = useState(true)
+  const updateNavigation = useCallback(() => {
+    const container = screenshotsRef.current
+    if (!container) return
+    const maxScroll = container.scrollWidth - container.clientWidth
+    setCanScrollPrevious(container.scrollLeft > 2)
+    setCanScrollNext(container.scrollLeft < maxScroll - 2)
+  }, [])
+
+  useEffect(() => {
+    updateNavigation()
+    window.addEventListener('resize', updateNavigation)
+    return () => window.removeEventListener('resize', updateNavigation)
+  }, [updateNavigation])
+
   const scrollScreenshots = (direction: -1 | 1) => {
     const container = screenshotsRef.current
     if (container) container.scrollBy({ left: direction * container.clientWidth * .65, behavior: 'smooth' })
@@ -59,7 +75,7 @@ export default function IOSInstallGuideScreen() {
       <InstallDeviceLinks active="ios" />
       <section aria-label="Installation steps with screenshots" style={{ marginBottom: '2rem' }}>
         <div className="install-guide__carousel">
-          <div ref={screenshotsRef} tabIndex={0} aria-label="Scrollable installation screenshots" style={{ display: 'flex', gap: '1rem', overflowX: 'auto', padding: '0 0 .8rem', scrollSnapType: 'x mandatory', WebkitOverflowScrolling: 'touch' }}>
+          <div ref={screenshotsRef} tabIndex={0} aria-label="Scrollable installation screenshots" onScroll={updateNavigation} style={{ display: 'flex', gap: '1rem', overflowX: 'auto', padding: '0 0 .8rem', scrollSnapType: 'x mandatory', WebkitOverflowScrolling: 'touch' }}>
             {steps.map((step, index) => (
               <article key={step.image} className="install-guide__ios-step" style={{ minWidth: 0, scrollSnapAlign: 'start', border: '1px solid var(--border)', borderRadius: 14, background: 'var(--bg-card)', overflow: 'hidden' }}>
                 <div style={{ padding: '.85rem .9rem', minHeight: 58, display: 'flex', alignItems: 'center', fontWeight: 850, lineHeight: 1.35, borderBottom: '1px solid var(--border)' }}>
@@ -74,8 +90,8 @@ export default function IOSInstallGuideScreen() {
             ))}
           </div>
           <div className="install-guide__carousel-buttons">
-            <button type="button" aria-label="Previous installation screenshot" onClick={() => scrollScreenshots(-1)}>←</button>
-            <button type="button" aria-label="Next installation screenshot" onClick={() => scrollScreenshots(1)}>→</button>
+            {canScrollPrevious && <button type="button" aria-label="Previous installation screenshot" onClick={() => scrollScreenshots(-1)}>←</button>}
+            {canScrollNext && <button type="button" className="install-guide__carousel-next" aria-label="Next installation screenshot" onClick={() => scrollScreenshots(1)}>→</button>}
           </div>
         </div>
       </section>
