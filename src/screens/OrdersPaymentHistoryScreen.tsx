@@ -1,4 +1,3 @@
-import { createPaymentPollingState, pendingPaymentCheckoutIds, startPaymentPolling } from '../lib/paymentPolling'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import AccountSectionTabs from '../components/AccountSectionTabs'
@@ -9,7 +8,7 @@ import { PAID_PRODUCTS, supabase } from '../lib/supabase'
 import { withPageLoading } from '../lib/pageLoading'
 import { useLicenseStore } from '../stores/licenseStore'
 import { fetchOrderPage, fetchPendingOrders, ORDER_PAGE_SIZE } from '../lib/orderHistoryRequests'
-import type { HistoryOrder as Order, PendingOrder } from '../lib/orderHistoryRequests'
+import type { HistoryOrder as Order } from '../lib/orderHistoryRequests'
 
 
 function orderStatusLabel(order: Pick<Order, 'status' | 'payment_method'>): string {
@@ -82,7 +81,6 @@ export default function OrdersPaymentHistoryScreen() {
   const [loading, setLoading] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [hasMore, setHasMore] = useState(false)
-  const [pendingOrders, setPendingOrders] = useState<PendingOrder[]>([])
   const [loadedOwner, setLoadedOwner] = useState<string | null>(null)
   const ordersRef = useRef<Order[]>([])
   const requestVersion = useRef(0)
@@ -124,10 +122,10 @@ export default function OrdersPaymentHistoryScreen() {
     return () => { active = false; listener.subscription.unsubscribe() }
   }, [])
 
-  const loadOrders = async (preserveLoaded = false): Promise<PendingOrder[] | null> => {
+  const loadOrders = async (preserveLoaded = false): Promise<boolean> => {
     const client = supabase
     const owner = session?.user.id
-    if (!client || !owner || !mounted.current || currentOwner.current !== owner) return null
+    if (!client || !owner || !mounted.current || currentOwner.current !== owner) return false
     const version = ++requestVersion.current
     const isCurrent = () => mounted.current && currentOwner.current === owner && requestVersion.current === version
     const target = preserveLoaded ? Math.max(ORDER_PAGE_SIZE, ordersRef.current.length) : ORDER_PAGE_SIZE
@@ -135,26 +133,21 @@ export default function OrdersPaymentHistoryScreen() {
     let more = false
     do {
       const page = await fetchOrderPage(client, owner, rows.length ? rows[rows.length - 1] : undefined)
-      if (!isCurrent()) return null
+      if (!isCurrent()) return false
       rows = [...rows, ...page.orders]
       more = page.hasMore
     } while (more && rows.length < target)
-    // Payment discovery must not depend on which history page happens to be visible.
-    const pending = more ? await fetchPendingOrders(client, owner)
-      : rows.filter(row => row.status === 'pending' && row.payment_method === 'PayMongo Checkout')
-    if (!isCurrent()) return null
     const { data: lifetimeHistory, error: lifetimeError } = await client.from('lifetime_orders')
       .select('id,product_code,amount_php,status,created_at,paid_at')
       .eq('user_id', owner).order('created_at', { ascending: false }).limit(50)
-    if (!isCurrent()) return null
+    if (!isCurrent()) return false
     if (lifetimeError) throw new Error('Could not load one-time purchase history.')
     ordersRef.current = rows
     setOrders(rows)
     setLifetimeOrders(lifetimeHistory ?? [])
-    setPendingOrders(pending)
     setHasMore(more)
     setLoadedOwner(owner)
-    return pending
+    return true
   }
 
   const loadMore = async () => {
@@ -189,7 +182,6 @@ export default function OrdersPaymentHistoryScreen() {
   useEffect(() => {
     setOrders([])
     setLifetimeOrders([])
-    setPendingOrders([])
     setHasMore(false)
     setLoadingMore(false)
     setLoadedOwner(null)
@@ -216,8 +208,8 @@ export default function OrdersPaymentHistoryScreen() {
     setErrorMessage(false)
     setMessage('Refreshing orders and checking pending historical payments…')
     try {
-      const pending = await loadOrders()
-      if (!pending) return
+      const pending = await fetchPendingOrders(supabase, session.user.id)
+      if (!mounted.current || currentOwner.current !== session.user.id) return
       const checkoutIds = [...new Set(pending.map(order => order.checkout_batch_id || order.id))]
       const activated: string[] = []
       let stillPending = 0
@@ -266,7 +258,7 @@ export default function OrdersPaymentHistoryScreen() {
           lastError = 'A one-time payment needs manual reconciliation. Do not pay again.'
         }
       }
-      if (!await loadOrders()) return
+      if (!await loadOrders(true)) return
       reloadManualClaims()
       await refreshCloudEntitlements()
       if (!mounted.current || currentOwner.current !== session.user.id) return
@@ -297,52 +289,6 @@ export default function OrdersPaymentHistoryScreen() {
   }
 
   const refreshStatus = async () => withPageLoading('Verifying payment status', () => refreshStatusInternal())
-
-  const pendingCheckoutIds = loadedOwner === session?.user.id ? pendingPaymentCheckoutIds(pendingOrders) : ''
-  const paymentPolling = useRef<{ userId: string; state: ReturnType<typeof createPaymentPollingState> } | null>(null)
-
-  // Automatically reconcile open PayMongo checkouts while the customer views their history.
-  useEffect(() => {
-    const client = supabase
-    if (!session?.user.id) { paymentPolling.current = null; return }
-    if (!client || !pendingCheckoutIds) return
-    if (paymentPolling.current?.userId !== session.user.id) {
-      paymentPolling.current = { userId: session.user.id, state: createPaymentPollingState() }
-    }
-    let active = true
-    let checking = false
-    const checkPending = async (isCurrent: () => boolean) => {
-      if (checking || statusRefresh.current) return
-      checking = true
-      try {
-        const activated: string[] = []
-        for (const orderId of pendingPaymentCheckoutIds(pendingOrders).split(',').filter(Boolean)) {
-          if (!active) return
-          if (!isCurrent()) break
-          const { data, error } = await client.functions.invoke('verify-checkout', { body: { orderId } })
-          if (!active) return
-          if (error || data?.status !== 'paid') continue
-          const codes: string[] = Array.isArray(data.productCodes)
-            ? data.productCodes
-            : typeof data.productCode === 'string' ? [data.productCode] : []
-          activated.push(...codes)
-        }
-        if (active && activated.length) {
-          const labels = [...new Set(activated)].map(code => PAID_PRODUCTS.find(item => item.code === code)?.label ?? code)
-          setErrorMessage(false)
-          setMessage(`Payment confirmed automatically. Activated: ${labels.join(', ')}.`)
-          if (!await loadOrders(true) || !mounted.current || currentOwner.current !== session.user.id) return
-          await refreshCloudEntitlements()
-        }
-      } catch {
-        // A transient failure is retried with bounded backoff.
-      } finally {
-        checking = false
-      }
-    }
-    const stop = startPaymentPolling(checkPending, { state: paymentPolling.current.state })
-    return () => { active = false; stop() }
-  }, [session?.user.id, pendingCheckoutIds, refreshCloudEntitlements])
 
   const card: React.CSSProperties = {
     background: 'var(--bg-card)',

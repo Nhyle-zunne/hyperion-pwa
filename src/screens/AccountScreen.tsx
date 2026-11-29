@@ -1,4 +1,3 @@
-import { createPaymentPollingState, pendingPaymentCheckoutIds, startPaymentPolling } from '../lib/paymentPolling'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
@@ -691,54 +690,6 @@ export default function AccountScreen({ children }: { children?: React.ReactNode
   const compactProfileLabel: React.CSSProperties = { ...label, marginTop: '.3rem', fontSize: '.77rem' }
   const compactProfileField: React.CSSProperties = { ...field, minHeight: 36, padding: '.32rem .5rem', marginTop: '.15rem', borderRadius: 0 }
   const pendingPayMongoOrders = orders.filter(order => order.status === 'pending' && order.payment_method === 'PayMongo Checkout')
-  const pendingCheckoutIds = pendingPaymentCheckoutIds(orders)
-  const paymentPolling = useRef<{ userId: string; state: ReturnType<typeof createPaymentPollingState> } | null>(null)
-
-  // Keep checking pending PayMongo sessions while the user is in their account.
-  // The signed webhook remains primary; this server-side verification is the automatic fallback.
-  useEffect(() => {
-    if (isLayout) return
-    const client = supabase
-    if (!session?.user.id) { paymentPolling.current = null; return }
-    if (!client || !pendingCheckoutIds) return
-    if (paymentPolling.current?.userId !== session.user.id) {
-      paymentPolling.current = { userId: session.user.id, state: createPaymentPollingState() }
-    }
-    let active = true
-    let checking = false
-    const checkPending = async (isCurrent: () => boolean) => {
-      if (checking) return
-      checking = true
-      try {
-        const activated: string[] = []
-        for (const orderId of pendingPaymentCheckoutIds(orders).split(',').filter(Boolean)) {
-          if (!active) return
-          if (!isCurrent()) break
-          const { data, error } = await client.functions.invoke('verify-checkout', { body: { orderId } })
-          if (!active) return
-          if (error || data?.status !== 'paid') continue
-          const codes: string[] = Array.isArray(data.productCodes)
-            ? data.productCodes
-            : typeof data.productCode === 'string' ? [data.productCode] : []
-          activated.push(...codes)
-        }
-        if (active && activated.length) {
-          const uniqueCodes = [...new Set(activated)]
-          const labels = uniqueCodes.map(code => PAID_PRODUCTS.find(item => item.code === code)?.label ?? code)
-          setMessage(`Payment confirmed automatically. Activated: ${labels.join(', ')}.`)
-          clearBasketItems(uniqueCodes)
-          await refreshAccount(false, true)
-        }
-      } catch {
-        // A transient network or provider issue is retried with bounded backoff.
-      } finally {
-        checking = false
-      }
-    }
-    const stop = startPaymentPolling(checkPending, { state: paymentPolling.current.state })
-    return () => { active = false; stop() }
-  }, [session?.user.id, pendingCheckoutIds, isLayout])
-
   const signOut = async () => withPageLoading('Signing out', async () => {
     if (!supabase) {
       setMessage('Sign-out is temporarily unavailable. Please try again.')

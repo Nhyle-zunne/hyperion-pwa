@@ -1,4 +1,3 @@
-import { createPaymentPollingState, pendingPaymentCheckoutIds, startPaymentPolling } from '../lib/paymentPolling'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Session } from '@supabase/supabase-js'
@@ -127,8 +126,8 @@ function TimedBasketScreen() {
     if (!params.has('buy_product') && !params.has('buy_term')) return
     const requested = directBuyNowSelection(params)
     if (requested) setBasket([requested])
-    // Consume the one-time selection so returning from PayMongo, editing the
-    // basket or refreshing Checkout never silently re-adds a removed product.
+    // Consume the one-time selection so editing the basket or refreshing Checkout
+    // never silently re-adds a removed product.
     navigate('/checkout', { replace: true })
   }, [params, navigate])
 
@@ -180,12 +179,14 @@ function TimedBasketScreen() {
       setOwnedCodes([])
       return
     }
+    let orderQuery = supabase.from('orders')
+      .select('id,product_code,license_term,amount_php,status,payment_method,created_at,checkout_batch_id')
+      .eq('user_id', session.user.id)
+    if (params.get('payment') !== 'success' || !params.get('order_id')) {
+      orderQuery = orderQuery.eq('status', 'pending').eq('payment_method', 'PayMongo Checkout')
+    }
     const [orderResult, entitlementResult, lifetimeOrders] = await Promise.all([
-      supabase.from('orders')
-        .select('id,product_code,license_term,amount_php,status,payment_method,created_at,checkout_batch_id')
-        .eq('user_id', session.user.id)
-        .order('created_at', { ascending: false })
-        .limit(100),
+      orderQuery.order('created_at', { ascending: false }).limit(100),
       supabase.from('entitlements')
         .select('product_code')
         .eq('user_id', session.user.id)
@@ -193,7 +194,7 @@ function TimedBasketScreen() {
         .gt('expires_at', new Date().toISOString()),
       fetchPendingLifetimeOrders(supabase, session.user.id)
     ])
-    if (orderResult.error) throw new Error('Unable to load your order history. Please refresh the page.')
+    if (orderResult.error) throw new Error('Unable to check earlier orders. Please refresh the page.')
     if (entitlementResult.error) throw new Error('Unable to check your active licenses. Please refresh the page.')
     setOrders((orderResult.data ?? []) as Order[])
     setLifetimePending({ owner: session.user.id, orders: lifetimeOrders })
@@ -218,15 +219,6 @@ function TimedBasketScreen() {
       setOwnedCodes([])
     }
     return () => { active = false }
-  }, [session?.user.id])
-
-  // Refresh server state even when PayMongo does not return the browser to the
-  // success URL. This discovers orders created after the checkout screen first mounted.
-  useEffect(() => {
-    if (!session?.user.id) return
-    return startPaymentPolling(async isCurrent => {
-      if (isCurrent()) await refreshData()
-    }, { refreshOnResumeAfterTimeout: true, immediate: false })
   }, [session?.user.id])
 
   const clearBasketCodes = (codes: string[]) => setBasket(current => current.filter(item => !codes.includes(item.code)))
@@ -263,53 +255,6 @@ function TimedBasketScreen() {
       total: groupOrders.reduce((sum, order) => sum + Number(order.amount_php), 0),
     }))
   }, [pendingPayMongoOrders])
-  const pendingCheckoutIds = pendingPaymentCheckoutIds(orders)
-  const paymentPolling = useRef<{ userId: string; state: ReturnType<typeof createPaymentPollingState> } | null>(null)
-
-  // If PayMongo's webhook is delayed, keep reconciling while the customer stays in Checkout.
-  useEffect(() => {
-    const client = supabase
-    if (!session?.user.id) { paymentPolling.current = null; return }
-    if (!client || !pendingCheckoutIds) return
-    if (paymentPolling.current?.userId !== session.user.id) {
-      paymentPolling.current = { userId: session.user.id, state: createPaymentPollingState() }
-    }
-    let active = true
-    let checking = false
-    const checkPending = async (isCurrent: () => boolean) => {
-      if (checking) return
-      checking = true
-      try {
-        const activated: string[] = []
-        for (const orderId of pendingPaymentCheckoutIds(orders).split(',').filter(Boolean)) {
-          if (!active) return
-          if (!isCurrent()) break
-          const { data, error } = await client.functions.invoke('verify-checkout', { body: { orderId } })
-          if (!active) return
-          if (error || data?.status !== 'paid') continue
-          const codes: string[] = Array.isArray(data.productCodes)
-            ? data.productCodes
-            : typeof data.productCode === 'string' ? [data.productCode] : []
-          activated.push(...codes)
-        }
-        if (active && activated.length) {
-          const uniqueCodes = [...new Set(activated)]
-          const labels = uniqueCodes.map(code => PAID_PRODUCTS.find(item => item.code === code)?.label ?? code)
-          setIsError(false)
-          setMessage(`Payment confirmed automatically. Activated: ${labels.join(', ')}.`)
-          clearBasketCodes(uniqueCodes)
-          await refreshData()
-        }
-      } catch {
-        // Retry transient failures with bounded backoff.
-      } finally {
-        checking = false
-      }
-    }
-    const stop = startPaymentPolling(checkPending, { state: paymentPolling.current.state })
-    return () => { active = false; stop() }
-  }, [session?.user.id, pendingCheckoutIds])
-
   const confirmPaidCheckout = async (orderId: string, attemptCount = 1) => {
     if (!supabase) return false
     for (let attempt = 0; attempt < attemptCount; attempt++) {
