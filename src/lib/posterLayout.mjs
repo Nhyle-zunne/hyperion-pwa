@@ -50,12 +50,16 @@ export function posterOffsetFromPercent(percent, dimension) {
 export function posterPortraitPlacement(headWidth, zoom = 1, xOffset = 0, shoulderBounds) {
   const rightEdge = 1238
   const shoulderLeftEdge = 760
-  const maxScale = shoulderBounds ? (rightEdge - shoulderLeftEdge) / (shoulderBounds.right - shoulderBounds.left) : Infinity
-  const scale = Math.min(236 * zoom / headWidth, maxScale)
-  const displayHeadWidth = headWidth * scale
-  const halfWidth = displayHeadWidth / 2
-  const minCenter = shoulderBounds ? Math.max(862 + halfWidth, shoulderLeftEdge - shoulderBounds.left * scale) : 862 + halfWidth
-  const maxCenter = shoulderBounds ? rightEdge - shoulderBounds.right * scale : rightEdge - halfWidth
+  const faceLeftEdge = 862
+  const halfHead = headWidth / 2
+  const rightReach = Math.max(halfHead, shoulderBounds?.right ?? 0)
+  // With a shifted collar, both lower limits must fit before clamping the center.
+  const faceScale = (rightEdge - faceLeftEdge) / (halfHead + rightReach)
+  const shoulderScale = shoulderBounds ? (rightEdge - shoulderLeftEdge) / (rightReach - shoulderBounds.left) : Infinity
+  const scale = Math.min(236 * zoom / headWidth, faceScale, shoulderScale)
+  const minCenter = Math.max(faceLeftEdge + halfHead * scale,
+    shoulderBounds ? shoulderLeftEdge - shoulderBounds.left * scale : 0)
+  const maxCenter = rightEdge - rightReach * scale
   const headCenter = Math.max(minCenter, Math.min(1020 + xOffset, maxCenter))
   // The reference hairline is roughly 23% from the top of the artwork.
   return { headCenter, headTop: 283, scale }
