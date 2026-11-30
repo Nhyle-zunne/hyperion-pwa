@@ -47,19 +47,27 @@ export function posterOffsetFromPercent(percent, dimension) {
   return dimension * percent / 100
 }
 
-export function posterPortraitPlacement(headWidth, zoom = 1, xOffset = 0, shoulderBounds) {
-  const rightEdge = 1238
-  const shoulderLeftEdge = 760
-  const faceLeftEdge = 862
-  const halfHead = headWidth / 2
-  const rightReach = Math.max(halfHead, shoulderBounds?.right ?? 0)
-  // With a shifted collar, both lower limits must fit before clamping the center.
-  const faceScale = (rightEdge - faceLeftEdge) / (halfHead + rightReach)
-  const shoulderScale = shoulderBounds ? (rightEdge - shoulderLeftEdge) / (rightReach - shoulderBounds.left) : Infinity
-  const scale = Math.min(236 * zoom / headWidth, faceScale, shoulderScale)
-  const minCenter = Math.max(faceLeftEdge + halfHead * scale,
-    shoulderBounds ? shoulderLeftEdge - shoulderBounds.left * scale : 0)
-  const maxCenter = rightEdge - rightReach * scale
+export function posterPortraitPlacement(headWidth, zoom = 1, xOffset = 0, shoulderBounds, bodyBounds) {
+  const leftLimits = [{ edge: 862, reach: -headWidth / 2 }]
+  const rightLimits = [{ edge: 1238, reach: headWidth / 2 }]
+  if (shoulderBounds) {
+    leftLimits.push({ edge: 760, reach: shoulderBounds.left })
+    rightLimits.push({ edge: 1238, reach: shoulderBounds.right })
+  }
+  if (bodyBounds) {
+    leftLimits.push({ edge: 705, reach: bodyBounds.left })
+    rightLimits.push({ edge: 1246, reach: bodyBounds.right })
+  }
+
+  let scale = 236 * zoom / headWidth
+  for (const left of leftLimits) {
+    for (const right of rightLimits) {
+      const reach = right.reach - left.reach
+      if (reach > 0) scale = Math.min(scale, (right.edge - left.edge) / reach)
+    }
+  }
+  const minCenter = Math.max(...leftLimits.map(({ edge, reach }) => edge - reach * scale))
+  const maxCenter = Math.min(...rightLimits.map(({ edge, reach }) => edge - reach * scale))
   const headCenter = Math.max(minCenter, Math.min(1020 + xOffset, maxCenter))
   // The reference hairline is roughly 23% from the top of the artwork.
   return { headCenter, headTop: 283, scale }

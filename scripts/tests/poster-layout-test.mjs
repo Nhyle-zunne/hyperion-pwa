@@ -111,3 +111,19 @@ test('off-center collar placement keeps both photographed boards clear of the po
     }
   }
 })
+
+test('uniform portrait fits both arms inside the visible poster width', () => {
+  for (const shift of [-110, 0, 110]) {
+    const board = { left: -410 + shift, right: 413 + shift }
+    const body = { left: -560 + shift, right: 560 + shift }
+    for (const zoom of [0.7, 1, 1.4]) {
+      for (const offset of [-205, 0, 205]) {
+        const { headCenter, scale } = posterPortraitPlacement(420, zoom, offset, board, body)
+        assert.ok(headCenter + body.left * scale >= 705 - 1e-6)
+        assert.ok(headCenter + body.right * scale <= 1246 + 1e-6)
+        assert.ok(headCenter + board.left * scale >= 760 - 1e-6)
+        assert.ok(headCenter + board.right * scale <= 1238 + 1e-6)
+      }
+    }
+  }
+})

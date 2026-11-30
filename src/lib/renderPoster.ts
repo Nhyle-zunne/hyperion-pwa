@@ -128,7 +128,7 @@ function drawPortrait(ctx: CanvasRenderingContext2D, portrait: HTMLImageElement,
   let shoulderBottom = 0
   let leftFeatherStart = 700
   if (frame) {
-    const placement = posterPortraitPlacement(frame.headWidth, scale, xOffset, frame.shoulderBounds)
+    const placement = posterPortraitPlacement(frame.headWidth, scale, xOffset, frame.shoulderBounds, frame.bodyBounds)
     const portraitScale = placement.scale
     const left = placement.headCenter - frame.headCenter * portraitScale
     const headTop = placement.headTop + yOffset
@@ -190,7 +190,7 @@ function drawPortrait(ctx: CanvasRenderingContext2D, portrait: HTMLImageElement,
   layerCtx.fillStyle = sideFade
   layerCtx.fillRect(0, 0, ART_SIZE, ART_SIZE)
 
-  const rightFade = layerCtx.createLinearGradient(1238, 0, ART_SIZE, 0)
+  const rightFade = layerCtx.createLinearGradient(frame?.bodyBounds ? ART_SIZE - 14 : 1238, 0, ART_SIZE, 0)
   addPortraitFeather(rightFade, false)
   layerCtx.fillStyle = rightFade
   layerCtx.fillRect(0, 0, ART_SIZE, ART_SIZE)
