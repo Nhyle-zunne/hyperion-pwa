@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
+import { createBankWorker } from '../../worker/index.ts'
 
 const feedPath = new URL('../../public/botcake-products.json', import.meta.url)
 const source = readFileSync(new URL('../../src/lib/supabase.ts', import.meta.url), 'utf8')
@@ -54,4 +55,49 @@ test('public Botcake API feed groups five reviewer tracks into four selectable d
   assert.deepEqual(seenLabels, new Set(pricesByLabel.keys()))
   assert.equal(variationIds.size, 20)
   assert.ok(existsSync(new URL('../../public/pwa-512x512.png', import.meta.url)))
+})
+
+const fullFeed = JSON.parse(readFileSync(feedPath, 'utf8'))
+const worker = createBankWorker(async () => { throw new Error('Botcake feed must not request external services') })
+const env = { ASSETS: { fetch: async request => {
+  assert.equal(new URL(request.url).pathname, '/botcake-products.json')
+  return Response.json(fullFeed)
+} } }
+const requestFeed = async (query = '', method = 'GET') => worker(
+  new Request(`https://hyperionmaritime.org/botcake-products.json${query}`, { method }), env
+)
+
+test('Botcake feed paginates whole products without separating their four variations', async () => {
+  const expectedIds = fullFeed.data.map(entry => entry.product.id)
+  const cases = [
+    ['?page=1&pageSize=2', expectedIds.slice(0, 2)],
+    ['?page=2&pageSize=2', expectedIds.slice(2, 4)],
+    ['?page=3&pageSize=2', expectedIds.slice(4)],
+    ['?page=4&pageSize=2', []],
+    ['?page=2&pageSize=50', []],
+    ['', expectedIds],
+    ['?page=1&pageSize=50', expectedIds]
+  ]
+  for (const [query, ids] of cases) {
+    const response = await requestFeed(query)
+    assert.equal(response.status, 200, query)
+    assert.match(response.headers.get('Content-Type') || '', /application\/json/)
+    const feed = await response.json()
+    assert.equal(feed.total, 5, query)
+    assert.deepEqual(feed.data.map(entry => entry.product.id), ids, query)
+    assert.ok(feed.data.every(entry => entry.product.variations.length === 4), query)
+  }
+})
+
+test('Botcake feed rejects malformed pagination and non-GET requests', async () => {
+  for (const query of ['?page=0', '?page=-1', '?page=1.5', '?page=abc', '?pageSize=0', '?pageSize=101', '?pageSize=nope']) {
+    const response = await requestFeed(query)
+    assert.equal(response.status, 400, query)
+  }
+  assert.equal((await requestFeed('', 'POST')).status, 405)
+})
+
+test('Cloudflare runs the Worker before serving the static Botcake JSON', () => {
+  const wrangler = readFileSync(new URL('../../wrangler.toml', import.meta.url), 'utf8')
+  assert.match(wrangler, /run_worker_first\s*=\s*\[[^\]]*"\/botcake-products\.json"/)
 })

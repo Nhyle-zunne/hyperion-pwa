@@ -20,6 +20,21 @@ export function createBankWorker(fetcher: typeof fetch = fetch, cache?: Cache) {
   const publishedImageRefs = new Map<string, Set<string>>()
   return async (request: Request, env: Env): Promise<Response> => {
     const url = new URL(request.url)
+    if (url.pathname === '/botcake-products.json') {
+      if (request.method !== 'GET') return reply({ error: 'Method not allowed.' }, 405)
+      const rawPage = url.searchParams.get('page') ?? '1'
+      const rawPageSize = url.searchParams.get('pageSize') ?? '50'
+      const page = Number(rawPage), pageSize = Number(rawPageSize)
+      if (!/^\d+$/.test(rawPage) || !/^\d+$/.test(rawPageSize) || !Number.isSafeInteger(page) || page < 1 ||
+          !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100) return reply({ error: 'Invalid pagination.' }, 400)
+      try {
+        const asset = await env.ASSETS.fetch(new Request(new URL('/botcake-products.json', url)))
+        if (!asset.ok) throw new Error('Product feed unavailable.')
+        const feed = await asset.json() as { data: unknown[]; total: number }
+        if (!Array.isArray(feed.data) || feed.total !== feed.data.length) throw new Error('Invalid product feed.')
+        return reply({ data: feed.data.slice((page - 1) * pageSize, page * pageSize), total: feed.total })
+      } catch { return reply({ error: 'Product feed temporarily unavailable.' }, 503) }
+    }
     const readToken = env.GITHUB_BANK_READ_TOKEN
     if (!source || sourceToken !== readToken) { sourceToken = readToken; source = createGithubBankSource(fetcher, cache, readToken); completedCounts.clear(); publishedImageRefs.clear(); searchQuestions = createAdminQuestionSearch() }
     if (url.pathname === '/api/question-bank/source' && request.method === 'GET') {
