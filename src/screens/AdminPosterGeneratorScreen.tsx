@@ -10,8 +10,10 @@ import { createPosterCaption, POSTER_CAPTION_STYLES } from '../lib/posterCaption
 import type { PortraitFrame } from '../lib/posterAlpha.mjs'
 import { preparePortraitAssets, removePortraitBackground } from '../lib/posterPortrait'
 import { composeUniformPortrait } from '../lib/posterUniform'
+import { DEFAULT_HEAD_CUTOUT_INTENSITY } from '../lib/posterUniformRanks.mjs'
 import { downloadPoster, loadPosterArtwork, renderPoster, type PosterArtwork } from '../lib/renderPoster'
 import AdminGroupPosterGenerator from './AdminGroupPosterGenerator'
+import HeadCutoutIntensity from './HeadCutoutIntensity'
 import './AdminPosterGeneratorScreen.css'
 
 type Portrait = { image: HTMLImageElement; frame: PortraitFrame }
@@ -67,8 +69,9 @@ export default function AdminPosterGeneratorScreen() {
   const [artwork, setArtwork] = useState<PosterArtwork | null>(null)
   const [originalPhoto, setOriginalPhoto] = useState<HTMLImageElement | null>(null)
   const [cutoutPhoto, setCutoutPhoto] = useState<Portrait | null>(null)
+  const [cutoutIntensity, setCutoutIntensity] = useState(DEFAULT_HEAD_CUTOUT_INTENSITY)
   const [uniformResult, setUniformResult] = useState<{
-    source: Portrait; trackId: string; frame?: PortraitFrame; body?: HTMLImageElement; head?: HTMLImageElement
+    source: Portrait; trackId: string; intensity: number; frame?: PortraitFrame; body?: HTMLImageElement; head?: HTMLImageElement
   } | null>(null)
   const [photoName, setPhotoName] = useState('')
   const [useUniform, setUseUniform] = useState(true)
@@ -132,21 +135,24 @@ export default function AdminPosterGeneratorScreen() {
     if (!cutoutPhoto) return
     let active = true
     setPhotoStatus('Background removed. Fitting the rank uniform and shoulder boards…')
-    void (async () => {
-      const prepared = await composeUniformPortrait(cutoutPhoto.image, cutoutPhoto.frame, trackId)
+    async function updateUniform(source: Portrait) {
+      const prepared = await composeUniformPortrait(source.image, source.frame, trackId, cutoutIntensity)
       const [body, head] = await Promise.all([loadPhoto(prepared.bodyBlob), loadPhoto(prepared.headBlob)])
       if (!active) return
-      setUniformResult({ source: cutoutPhoto, trackId, body, head, frame: prepared.frame })
+      setUniformResult({ source, trackId, intensity: cutoutIntensity, body, head, frame: prepared.frame })
       setPhotoStatus('Dress uniform ready. Adjust the head separately from the uniform, or use the original photo.')
-    })().catch(error => {
-      if (!active) return
-      setUniformResult({ source: cutoutPhoto, trackId })
-      setPhotoStatus(error instanceof Error ? `${error.message} Background-removed photo is available.` : 'Uniform unavailable. Use the background-removed photo.')
-    })
-    return () => { active = false }
-  }, [cutoutPhoto, trackId])
+    }
+    const timer = window.setTimeout(() => {
+      void updateUniform(cutoutPhoto).catch(error => {
+        if (!active) return
+        setUniformResult({ source: cutoutPhoto, trackId, intensity: cutoutIntensity })
+        setPhotoStatus(error instanceof Error ? `${error.message} Background-removed photo is available.` : 'Uniform unavailable. Use the background-removed photo.')
+      })
+    }, 100)
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [cutoutPhoto, trackId, cutoutIntensity])
 
-  const uniformBusy = Boolean(cutoutPhoto && !uniformPhoto)
+  const uniformBusy = Boolean(cutoutPhoto && uniformPhoto?.intensity !== cutoutIntensity)
   const portrait = useOriginal ? originalPhoto : (uniformActive ? uniformPhoto?.body : null) || cutoutPhoto?.image || originalPhoto
   const portraitFrame = useOriginal ? undefined : (uniformActive ? uniformPhoto?.frame : null) || cutoutPhoto?.frame
   const uniformHead = uniformActive ? uniformPhoto?.head : null
@@ -195,6 +201,7 @@ export default function AdminPosterGeneratorScreen() {
       opened = true
       setPhotoPosition(DEFAULT_POSITION)
       setHeadPosition(DEFAULT_POSITION)
+      setCutoutIntensity(DEFAULT_HEAD_CUTOUT_INTENSITY)
       setOriginalPhoto(original)
       setPhotoName(file.name)
       setCutoutPhoto(null)
@@ -302,6 +309,9 @@ export default function AdminPosterGeneratorScreen() {
           <label className="admin-poster__checkbox"><input type="checkbox" checked={useOriginal}
             onChange={event => setUseOriginal(event.target.checked)} />Use original photo without background removal</label>
         </>}
+
+        {uniformActive && <HeadCutoutIntensity id="poster-head-cutout-intensity"
+          value={cutoutIntensity} onChange={setCutoutIntensity} />}
 
         <div className="admin-poster__sliders">
           <label htmlFor="poster-scale">{uniformActive ? 'Head size' : 'Portrait size'} <output>{scalePercent}%</output></label>

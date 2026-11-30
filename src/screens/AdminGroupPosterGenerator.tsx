@@ -5,12 +5,14 @@ import { dateMatchesGroupPosterMonth, GROUP_POSTER_HEIGHT, GROUP_POSTER_WIDTH } 
 import type { PortraitFrame } from '../lib/posterAlpha.mjs'
 import { removePortraitBackground } from '../lib/posterPortrait'
 import { composeUniformPortrait } from '../lib/posterUniform'
+import { DEFAULT_HEAD_CUTOUT_INTENSITY } from '../lib/posterUniformRanks.mjs'
+import HeadCutoutIntensity from './HeadCutoutIntensity'
 import { POSTER_TRACKS } from '../lib/posterTracks.mjs'
 import { loadGroupPosterArtwork, renderGroupPoster, type GroupPosterArtwork, type GroupPosterPasser } from '../lib/renderGroupPoster'
 
 type Cutout = { image: HTMLImageElement; frame: PortraitFrame }
 type EditablePasser = GroupPosterPasser & {
-  id: number; photoName?: string; useOriginal?: boolean
+  id: number; photoName?: string; useOriginal?: boolean; cutoutIntensity?: number
   original: HTMLImageElement | null; cutout: Cutout | null
   uniform: HTMLImageElement | null
 }
@@ -146,7 +148,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
     setDraftStatus('Saving group draft…')
     void saveGroupPosterDraft(ownerId, {
       month: next.month,
-      passers: next.passers.map(({ id, name, trackId, date, photoName, useOriginal }) => ({ id, name, trackId, date, photoName, useOriginal })),
+      passers: next.passers.map(({ id, name, trackId, date, photoName, useOriginal, cutoutIntensity }) => ({ id, name, trackId, date, photoName, useOriginal, cutoutIntensity })),
     }, photos).then(() => {
       for (const change of photos) {
         if (pendingPhotos.current.get(change.id) === change) pendingPhotos.current.delete(change.id)
@@ -214,7 +216,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
     const getPasser = () => editorRef.current.passers.find(passer => passer.id === id)!
     const report = (message: string) => setPhotoStatus(status => ({ ...status, [id]: message }))
     setBusyPhotos(items => items.includes(id) ? items : [...items, id])
-    report(newFile ? 'Opening portrait…' : file ? 'Preparing the rank uniform…' : 'Updating shoulder boards…')
+    report(newFile ? 'Opening portrait…' : file ? 'Preparing the rank uniform…' : 'Updating the uniform portrait…')
     try {
       if (newFile) {
         const original = await decodePhoto(newFile)
@@ -223,7 +225,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
         originalUrls.current.set(id, original.src)
         discardUniform(id)
         updatePasser(id, {
-          original, photo: original, cutout: null, uniform: null, photoName: newFile.name, useOriginal: false,
+          original, photo: original, cutout: null, uniform: null, photoName: newFile.name, useOriginal: false, cutoutIntensity: DEFAULT_HEAD_CUTOUT_INTENSITY,
         }, { id, file: newFile })
         if (previous) URL.revokeObjectURL(previous)
         // Show and save the selected source before loading the model or fitting clothing.
@@ -243,19 +245,19 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
       }
       if (!cutout) return
 
-      // Rank changes during an in-flight job are picked up without running segmentation again.
+      // Keep the latest rank and cutout on the same segmented portrait.
       while (isCurrent()) {
-        const requestedRank = getPasser().trackId
-        const { blob } = await composeUniformPortrait(cutout.image, cutout.frame, requestedRank)
+        const { trackId, cutoutIntensity } = getPasser()
+        const { blob } = await composeUniformPortrait(cutout.image, cutout.frame, trackId, cutoutIntensity)
         if (!isCurrent()) return
         const uniform = await decodePhoto(blob)
-        if (!isCurrent() || getPasser().trackId !== requestedRank) {
+        const passer = getPasser()
+        if (!isCurrent() || passer.trackId !== trackId || passer.cutoutIntensity !== cutoutIntensity) {
           URL.revokeObjectURL(uniform.src)
           continue
         }
         discardUniform(id)
         uniformUrls.current.set(id, uniform.src)
-        const passer = getPasser()
         updatePasser(id, { uniform, photo: passer.useOriginal ? passer.original : uniform }, undefined, false)
         report('Uniform and shoulder boards ready.')
         return
@@ -276,6 +278,11 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
     discardUniform(passer.id)
     updatePasser(passer.id, { trackId, uniform: null, photo: passer.original })
     if (passer.cutout && !photoRequests.current.has(passer.id)) void processPortrait(passer.id)
+  }
+
+  function changeCutoutIntensity(passer: EditablePasser, cutoutIntensity: number) {
+    updatePasser(passer.id, { cutoutIntensity })
+    if (!photoRequests.current.has(passer.id)) void processPortrait(passer.id)
   }
 
   function handlePhoto(id: number, file: File) {
@@ -351,6 +358,9 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
         {passer.uniform && <label className="admin-poster__checkbox"><input type="checkbox" checked={Boolean(passer.useOriginal)}
           onChange={event => updatePasser(passer.id, { useOriginal: event.target.checked,
             photo: event.target.checked ? passer.original : passer.uniform })} />Use original photo (without uniform)</label>}
+        {passer.uniform && !passer.useOriginal && <HeadCutoutIntensity id={`group-passer-cutout-${passer.id}`}
+          value={passer.cutoutIntensity ?? DEFAULT_HEAD_CUTOUT_INTENSITY}
+          onChange={value => changeCutoutIntensity(passer, value)} />}
         {passer.photo && <img src={passer.photo.src} alt={`Portrait for ${passer.name || `passer ${index + 1}`}`}
           className="admin-poster__passer-thumbnail" />}
         {photoStatus[passer.id] && <p className="admin-poster__hint" role="status">{photoStatus[passer.id]}</p>}

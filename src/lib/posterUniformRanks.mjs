@@ -25,7 +25,13 @@ export function uniformHeadPlacement(frame) {
   return { scale, headTop: 25, headCenter: 700, left: 700 - frame.headCenter * scale, top: 25 - frame.top * scale }
 }
 
-export function uniformHeadCrop(jaw, center) {
+export const DEFAULT_HEAD_CUTOUT_INTENSITY = 50
+
+export function uniformHeadCrop(jaw, center, intensity = DEFAULT_HEAD_CUTOUT_INTENSITY) {
+  const percent = Number.isFinite(intensity) ? Math.max(0, Math.min(100, intensity)) : DEFAULT_HEAD_CUTOUT_INTENSITY
+  const adjustment = (percent - DEFAULT_HEAD_CUTOUT_INTENSITY) / 50
+  const earBottomRatio = 0.5 - 0.27 * adjustment
+  const taperEndRatio = 0.84 - 0.13 * adjustment
   const chinIndex = 10
   const chin = jaw[chinIndex]
   const margin = 350
@@ -37,8 +43,8 @@ export function uniformHeadCrop(jaw, center) {
     if (index === chinIndex) return chin
     const onLeft = index < chinIndex
     const cheekTop = jaw[onLeft ? 0 : jaw.length - 1].y
-    const earBottom = cheekTop + (chin.y - cheekTop) * 0.5
-    const taperEnd = cheekTop + (chin.y - cheekTop) * 0.84
+    const earBottom = cheekTop + (chin.y - cheekTop) * earBottomRatio
+    const taperEnd = cheekTop + (chin.y - cheekTop) * taperEndRatio
     const keepEar = Math.max(0, Math.min(1, (taperEnd - point.y) / Math.max(1, taperEnd - earBottom)))
     const cheekX = chin.x + (point.x - chin.x) * 1.08
     return { x: cheekX + ((onLeft ? left : right) - cheekX) * keepEar, y: point.y }

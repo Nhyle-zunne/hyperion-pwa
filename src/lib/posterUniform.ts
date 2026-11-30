@@ -1,6 +1,6 @@
 import type { PortraitFrame } from './posterAlpha.mjs'
 import { locatePortraitJaw } from './posterPortrait'
-import { clearUniformNeckInset, drawPresetUniformNeck, drawUniformInsignia, getUniformBoardPhoto, sampleUniformNeckTone, UNIFORM_BOARD_BOUNDS, uniformCollarPlacement, uniformHeadCrop, uniformHeadPlacement } from './posterUniformRanks.mjs'
+import { clearUniformNeckInset, DEFAULT_HEAD_CUTOUT_INTENSITY, drawPresetUniformNeck, drawUniformInsignia, getUniformBoardPhoto, sampleUniformNeckTone, UNIFORM_BOARD_BOUNDS, uniformCollarPlacement, uniformHeadCrop, uniformHeadPlacement } from './posterUniformRanks.mjs'
 
 const UNIFORM_URL = '/posters/maritime-officer-dress-uniform.webp'
 const CANVAS_WIDTH = 1400
@@ -34,9 +34,9 @@ function canvasBlob(canvas: HTMLCanvasElement): Promise<Blob> {
 /** Crop the source to the head; the neck is already part of the tunic. */
 function drawHead(
   ctx: CanvasRenderingContext2D, cutout: HTMLImageElement,
-  placement: ReturnType<typeof uniformHeadPlacement>, jaw: { x: number; y: number }[],
+  placement: ReturnType<typeof uniformHeadPlacement>, jaw: { x: number; y: number }[], intensity: number,
 ) {
-  const [first, ...outline] = uniformHeadCrop(jaw, placement.headCenter)
+  const [first, ...outline] = uniformHeadCrop(jaw, placement.headCenter, intensity)
   ctx.save()
   ctx.beginPath()
   ctx.moveTo(first.x, first.y)
@@ -48,7 +48,9 @@ function drawHead(
   ctx.restore()
 }
 
-export async function composeUniformPortrait(cutout: HTMLImageElement, frame: PortraitFrame, trackId: string) {
+export async function composeUniformPortrait(
+  cutout: HTMLImageElement, frame: PortraitFrame, trackId: string, intensity = DEFAULT_HEAD_CUTOUT_INTENSITY,
+) {
   const [uniform, boardPhoto, sourceJaw] = await Promise.all([
     loadUniformImage(UNIFORM_URL),
     loadUniformImage(getUniformBoardPhoto(trackId)), locatePortraitJaw(cutout),
@@ -70,7 +72,7 @@ export async function composeUniformPortrait(cutout: HTMLImageElement, frame: Po
   headLayer.height = CANVAS_HEIGHT
   const headCtx = headLayer.getContext('2d')
   if (!headCtx) throw new Error('Canvas is unavailable for portrait processing.')
-  drawHead(headCtx, cutout, placement, jaw)
+  drawHead(headCtx, cutout, placement, jaw, intensity)
 
   const ratio = CANVAS_WIDTH / uniform.naturalWidth
   const widthRatio = UNIFORM_WIDTH / uniform.naturalWidth
