@@ -1,16 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { getUniformRank, uniformHeadPlacement, drawUniformInsignia } from '../../src/lib/posterUniformRanks.mjs'
+import { getUniformBoardPhoto, uniformHeadPlacement, drawUniformInsignia, uniformCollarPlacement } from '../../src/lib/posterUniformRanks.mjs'
 
-test('deck and engineering tracks map to the requested ranks and badges', () => {
-  for (const id of ['oic_nw', 'gmdss']) assert.deepEqual(getUniformRank(id), { bars: 2, emblem: 'anchor' })
-  assert.deepEqual(getUniformRank('oic_ew'), { bars: 2, emblem: 'propeller' })
-  assert.deepEqual(getUniformRank('chief_mate'), { bars: 3, emblem: 'anchor' })
-  assert.deepEqual(getUniformRank('second_engineer'), { bars: 3, emblem: 'propeller' })
-  assert.deepEqual(getUniformRank('first_engineer'), { bars: 3, emblem: 'propeller' })
-  assert.deepEqual(getUniformRank('master_mariner'), { bars: 4, emblem: 'anchor' })
-  assert.deepEqual(getUniformRank('chief_engineer'), { bars: 4, emblem: 'propeller' })
-  assert.throws(() => getUniformRank('invalid'), /Unknown licensure track/)
+test('every licensure track selects the correct uploaded shoulder board photo', () => {
+  for (const [track, photo] of Object.entries({
+    oic_nw: 'oicnw', gmdss: 'oicnw', oic_ew: 'oicew', chief_mate: 'cm',
+    first_engineer: '2e', second_engineer: '2e', master_mariner: 'capt', chief_engineer: 'ce',
+  })) {
+    assert.equal(getUniformBoardPhoto(track), `/posters/shoulder-boards/${photo}.webp`)
+  }
+  assert.throws(() => getUniformBoardPhoto('invalid'), /Unknown licensure track/)
 })
 
 test('head alignment follows its detected center and resists invalid input', () => {
@@ -23,31 +22,30 @@ test('head alignment follows its detected center and resists invalid input', () 
   assert.throws(() => uniformHeadPlacement({ ...frame, headWidth: 0 }), /Invalid head size/)
 })
 
-test('woven gold bands follow each shoulder board with matching rank counts', () => {
-  const boards = []
+test('both photographed boards are drawn inside their respective shoulder outlines', () => {
+  const placements = []
+  const photo = { naturalWidth: 480, naturalHeight: 208 }
   const ctx = {
-    beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, ellipse() {}, fill() {}, stroke() {},
-    closePath() {}, quadraticCurveTo() {}, bezierCurveTo() {}, save() {}, restore() {}, translate() {}, rotate() {},
-    createLinearGradient() { return { addColorStop() {} } },
-    transform(a, b, c, d, x, y) { boards.push({ a, b, c, d, x, y, stripes: [], clipped: false }) },
-    clip() { boards.at(-1).clipped = true },
-    fillRect(x, y, width, height) {
-      if (width > 15 && height > 45) boards.at(-1).stripes.push({ x, y, width, height })
-    },
+    beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, quadraticCurveTo() {},
+    save() {}, restore() {},
+    transform(a, b, c, d, x, y) { placements.push({ a, b, c, d, x, y, clipped: false }) },
+    clip() { placements.at(-1).clipped = true },
+    drawImage(...args) { placements.at(-1).args = args },
   }
-  for (const [track, count] of [['oic_nw', 2], ['chief_mate', 3], ['chief_engineer', 4]]) {
-    boards.length = 0
-    drawUniformInsignia(ctx, track)
-    assert.deepEqual(boards.map(board => board.stripes.length), [count, count])
-    for (const board of boards) {
-      assert.ok(board.clipped, 'Bands and emblems are clipped against the fabric edge')
-      const points = board.stripes.map(({ x, width }) => {
-        const center = x + width / 2
-        return { x: board.x + center * board.a + 26 * board.c, y: board.y + center * board.b + 26 * board.d }
-      })
-      assert.ok(points[0].y > 230 && points[0].y < 245, 'Outer stripe starts on the low sleeve end')
-      assert.ok(points.every((point, i) => !i || point.y < points[i - 1].y), 'Stripes rise toward the collar')
-      assert.ok(points.every(point => board.x < 600 ? point.x < 300 : point.x > 975))
-    }
+  drawUniformInsignia(ctx, photo)
+  assert.equal(placements.length, 2)
+  assert.ok(placements[0].a > 0 && placements[1].a < 0, 'boards follow opposite shoulder angles')
+  assert.ok(placements.every(p => p.b < 0 && p.clipped))
+  assert.deepEqual(placements[0].args, [photo, 0, 0, 480, 104, 0, 0, 240, 52])
+  assert.deepEqual(placements[1].args, [photo, 0, 104, 480, 104, 0, 0, 240, 52])
+})
+
+test('collar follows the detected chin and closes over the front of the neck', () => {
+  for (const chin of [{ x: 682, y: 540 }, { x: 731, y: 672 }]) {
+    const collar = uniformCollarPlacement(chin, 1.1, 1400, 1120)
+    assert.equal(collar.left + 560, chin.x)
+    assert.equal(collar.top + 308 * 1.1, chin.y + 53)
+    assert.equal(collar.frontTop, chin.y + 6)
+    assert.ok(collar.frontTop < collar.neckEnd)
   }
 })

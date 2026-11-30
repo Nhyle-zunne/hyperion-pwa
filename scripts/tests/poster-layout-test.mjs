@@ -98,3 +98,16 @@ test('generated uniform boards fit inside the opaque portrait area at every zoom
     }
   }
 })
+
+test('off-center collar placement keeps both photographed boards clear of the portrait fade', () => {
+  for (const offsets of [{ left: -271, right: 550 }, { left: -532, right: 289 }]) {
+    for (const zoom of [0.7, 1, 1.4]) {
+      for (const xOffset of [-205, 0, 205]) {
+        const { headCenter, scale } = posterPortraitPlacement(420, zoom, xOffset, offsets)
+        assert.ok(headCenter + offsets.left * scale >= 760 - 1e-6)
+        assert.ok(headCenter + offsets.right * scale <= 1238 + 1e-6)
+        assert.ok(headCenter - 210 * scale >= 862 - 1e-6)
+      }
+    }
+  }
+})

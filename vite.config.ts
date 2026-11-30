@@ -51,7 +51,7 @@ export default defineConfig({
       workbox: {
         // Question banks are delivered by the protected Supabase Edge Function.
         globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,webp,avif,woff2,webmanifest}'],
-        globIgnores: ['**/vision_wasm_internal-*.js'],
+        globIgnores: ['**/vision_wasm_internal-*.js', 'posters/shoulder-boards/*.webp'],
         // The poster editor prefers the current deployment on direct visits.
         // Its offline fallback is handled by the runtime route below.
         navigateFallback: 'index.html',
@@ -60,7 +60,7 @@ export default defineConfig({
         runtimeCaching: [
           {
             urlPattern: ({ request, sameOrigin }) => sameOrigin &&
-              /\/(?:assets\/vision_wasm_internal-[\w-]+\.(?:js|wasm)|posters\/selfie-segmenter-v1\.tflite)$/.test(request.url),
+              /\/(?:assets\/vision_wasm_internal-[\w-]+\.(?:js|wasm)|posters\/(?:selfie-segmenter-v1\.tflite|face-landmarker-v1\.task|shoulder-boards\/[a-z0-9]+\.webp))$/.test(request.url),
             handler: 'CacheFirst',
             options: {
               cacheName: 'hyperion-poster-assets-v1',

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { uniformBoardPhotoUrls } from '../src/lib/posterUniformRanks.mjs';
 
 const distDirectory = fileURLToPath(new URL('../dist/', import.meta.url));
 
@@ -57,9 +58,16 @@ for (const asset of requiredOfflineAssets) {
 const portraitRuntime = files.filter(file => /^assets\/vision_wasm_internal-[\w-]+\.(?:js|wasm)$/.test(file));
 assert.equal(portraitRuntime.length, 2, 'Production publishes the local MediaPipe loader and WASM binary');
 assert.ok(files.includes('posters/selfie-segmenter-v1.tflite'), 'Production publishes the versioned portrait model');
+assert.ok(files.includes('posters/face-landmarker-v1.task'), 'Production publishes the local collar alignment model');
+assert.ok(!serviceWorker.includes('posters/face-landmarker-v1.task'), 'The collar model is downloaded only by the poster editor');
+for (const url of uniformBoardPhotoUrls) {
+  assert.ok(files.includes(url.slice(1)), `Production publishes the supplied board photo at ${url}`);
+  assert.ok(!serviceWorker.includes(url), 'Board photos stay out of the shared app precache');
+}
 assert.ok(files.includes('posters/maritime-officer-uniform.webp'), 'Production publishes the local rank uniform template');
 assert.ok(serviceWorker.includes('posters/maritime-officer-uniform.webp'), 'Rank uniform template works offline');
 assert.ok(serviceWorker.includes('hyperion-poster-assets-v1'), 'Poster assets have an on-demand offline cache');
+assert.ok(serviceWorker.includes('shoulder-boards'), 'Board photos use the poster runtime cache');
 for (const file of portraitRuntime) {
   assert.ok(!serviceWorker.includes(file), 'Portrait runtime stays out of the shared app precache');
 }
@@ -69,7 +77,8 @@ for (const chunk of appChunks) {
   assert.ok(serviceWorker.includes(chunk), `Generated service worker precaches app chunk ${chunk}`);
 }
 
-const imageAssets = files.filter(file => /\.(?:png|svg|jpe?g|webp|avif)$/i.test(file));
+const boardPhotoFiles = new Set(uniformBoardPhotoUrls.map(url => url.slice(1)));
+const imageAssets = files.filter(file => /\.(?:png|svg|jpe?g|webp|avif)$/i.test(file) && !boardPhotoFiles.has(file));
 for (const image of imageAssets) {
   assert.ok(serviceWorker.includes(image), `Generated service worker precaches image ${image}`);
 }
