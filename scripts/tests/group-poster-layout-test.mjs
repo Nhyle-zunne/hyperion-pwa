@@ -1,0 +1,52 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { GROUP_POSTER_WIDTH, GROUP_POSTER_HEIGHT, layoutGroupPoster, formatGroupPosterMonth, formatGroupPasserDate, dateMatchesGroupPosterMonth } from '../../src/lib/groupPosterLayout.mjs'
+
+test('monthly poster uses the same Facebook-friendly dimensions for every group size', () => {
+  assert.equal(GROUP_POSTER_WIDTH, 2400)
+  assert.equal(GROUP_POSTER_HEIGHT, 3000)
+  for (const count of [1, 3, 11, 20, 40, 80]) {
+    const layout = layoutGroupPoster(count)
+    assert.equal(layout.cards.length, count)
+    assert.equal(layout.rows, Math.ceil(count / layout.columns))
+    assert.ok(layout.cardWidth > 0 && layout.cardHeight > 0)
+    for (const card of layout.cards) {
+      assert.equal(card.width, layout.cardWidth)
+      assert.equal(card.height, layout.cardHeight)
+      assert.ok(card.x >= 0 && card.y >= 0)
+      assert.ok(card.x + card.width <= GROUP_POSTER_WIDTH)
+      assert.ok(card.y + card.height <= GROUP_POSTER_HEIGHT)
+    }
+  }
+})
+
+test('eleven passers arrange in four, four and three equal cards, centered on the last row', () => {
+  const layout = layoutGroupPoster(11)
+  assert.equal(layout.columns, 4)
+  assert.equal(layout.rows, 3)
+  assert.equal(layout.cards[0].y, layout.cards[3].y)
+  assert.equal(layout.cards[4].y, layout.cards[7].y)
+  assert.equal(layout.cards[8].y, layout.cards[10].y)
+  const finalRow = layout.cards.slice(8)
+  const leftMargin = finalRow[0].x
+  const rightMargin = GROUP_POSTER_WIDTH - finalRow[2].x - finalRow[2].width
+  assert.ok(Math.abs(leftMargin - rightMargin) < 1)
+})
+
+test('larger groups add columns instead of extending the poster', () => {
+  assert.ok(layoutGroupPoster(40).columns > layoutGroupPoster(11).columns)
+  assert.ok(layoutGroupPoster(80).columns >= layoutGroupPoster(40).columns)
+  assert.throws(() => layoutGroupPoster(0), /passer/i)
+})
+
+test('month heading and passer dates are strictly validated without timezone shifts', () => {
+  assert.equal(formatGroupPosterMonth('2026-11'), 'NOVEMBER 2026')
+  assert.equal(formatGroupPasserDate('2026-11-25'), '25 November 2026')
+  assert.equal(formatGroupPasserDate('2026-11-31'), '')
+  assert.equal(formatGroupPosterMonth('2026-13'), '')
+  assert.equal(formatGroupPosterMonth('2026-1'), '')
+  assert.equal(dateMatchesGroupPosterMonth('2026-11-30', '2026-11'), true)
+  assert.equal(dateMatchesGroupPosterMonth('2026-12-01', '2026-11'), false)
+  assert.equal(dateMatchesGroupPosterMonth('2026-11-31', '2026-11'), false)
+  assert.equal(dateMatchesGroupPosterMonth('2026-02-29', '2026-02'), false)
+})
