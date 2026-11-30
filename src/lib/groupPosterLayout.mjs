@@ -1,9 +1,10 @@
 import { formatPosterDate } from './posterTracks.mjs'
 
 export const GROUP_POSTER_WIDTH = 2400
-export const GROUP_POSTER_HEIGHT = 3000
+export const GROUP_POSTER_HEIGHT = 3600
 
-const GRID = { left: 80, top: 680, width: 2240, height: 1950 }
+const GRID = { left: 36, top: 1040, width: 2328, height: 2154 }
+const CARD_HEIGHT_RATIO = 1.29
 
 export function layoutGroupPoster(count) {
   if (!Number.isSafeInteger(count) || count < 1) throw new Error('Add at least one passer.')
@@ -11,26 +12,30 @@ export function layoutGroupPoster(count) {
   let best = null
   for (let columns = 1; columns <= Math.min(count, 12); columns++) {
     const rows = Math.ceil(count / columns)
-    const gapX = Math.min(18, GRID.width / (columns * 12))
-    const gapY = Math.min(20, GRID.height / (rows * 12))
-    const cardWidth = (GRID.width - gapX * (columns - 1)) / columns
-    const cardHeight = (GRID.height - gapY * (rows - 1)) / rows
-    const vacantLastRow = (columns * rows - count) / columns
-    const score = Math.abs(Math.log((cardWidth / cardHeight) / 0.8)) + vacantLastRow * 0.5
-    if (!best || score < best.score) best = { columns, rows, gapX, gapY, cardWidth, cardHeight, score }
+    const gapX = Math.min(30, GRID.width / (columns * 12))
+    const gapY = Math.min(30, GRID.height / (rows * 12))
+    const cardWidth = Math.min(1440,
+      (GRID.width - gapX * (columns - 1)) / columns,
+      (GRID.height - gapY * (rows - 1)) / rows / CARD_HEIGHT_RATIO)
+    if (!best || cardWidth > best.cardWidth) best = { columns, rows, gapX, gapY, cardWidth }
   }
 
-  const { columns, rows, gapX, gapY, cardWidth, cardHeight } = best
+  const { columns, rows, gapX, gapY, cardWidth } = best
+  const cardHeight = cardWidth * CARD_HEIGHT_RATIO
+  const gridHeight = rows * cardHeight + (rows - 1) * gapY
+  const top = GRID.top + (GRID.height - gridHeight) / 2
+  const inset = cardWidth * 0.04
+  const photoSide = cardWidth - inset * 2
   const cards = Array.from({ length: count }, (_, index) => {
     const row = Math.floor(index / columns)
     const column = index % columns
     const rowCount = Math.min(columns, count - row * columns)
     const rowWidth = rowCount * cardWidth + (rowCount - 1) * gapX
+    const x = GRID.left + (GRID.width - rowWidth) / 2 + column * (cardWidth + gapX)
+    const y = top + row * (cardHeight + gapY)
     return {
-      x: GRID.left + (GRID.width - rowWidth) / 2 + column * (cardWidth + gapX),
-      y: GRID.top + row * (cardHeight + gapY),
-      width: cardWidth,
-      height: cardHeight,
+      x, y, width: cardWidth, height: cardHeight,
+      photo: { x: x + inset, y: y + cardWidth * 0.14, width: photoSide, height: photoSide },
     }
   })
 

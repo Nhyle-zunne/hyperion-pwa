@@ -1,7 +1,8 @@
 export declare const GROUP_POSTER_WIDTH: number
 export declare const GROUP_POSTER_HEIGHT: number
 
-export type GroupPosterCard = { x: number; y: number; width: number; height: number }
+type Bounds = { x: number; y: number; width: number; height: number }
+export type GroupPosterCard = Bounds & { photo: Bounds }
 export declare function layoutGroupPoster(count: number): {
   columns: number
   rows: number

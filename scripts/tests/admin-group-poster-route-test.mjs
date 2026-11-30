@@ -37,8 +37,8 @@ test('group editor allows month, name, track, date and source photos for each pa
   assert.doesNotMatch(group, /supabase|\.storage\.|fetch\(/)
 })
 
-test('Group preview uses 4:5 scaling and keeps touch-friendly controls', () => {
-  assert.match(styles, /\.admin-poster__group-canvas\s*\{[^}]*aspect-ratio:\s*4\s*\/\s*5/)
+test('Group preview uses 2:3 scaling and keeps touch-friendly controls', () => {
+  assert.match(styles, /\.admin-poster__group-canvas\s*\{[^}]*aspect-ratio:\s*2\s*\/\s*3/)
   assert.match(styles, /\.admin-poster__mode-tab[^{}]*\{[^}]*min-height:\s*44px/)
   assert.match(styles, /@media\s*\(max-width:\s*520px\)/)
 })

@@ -9,21 +9,25 @@ function stubCanvas() {
     font: '24px Arial',
     setTransform() {},
     fillRect() {}, strokeRect() {},
-    beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, stroke() {}, fill() {}, arc() {},
+    beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, stroke() {}, fill() {}, arc() {}, ellipse() {}, strokeText() {},
     quadraticCurveTo() {}, save() {}, restore() {}, clip() {},
     createLinearGradient() { return { addColorStop() {} } },
     measureText(text) { return { width: text.length * Number(this.font.match(/(\d+(?:\.\d+)?)px/)?.[1] || 24) * 0.5 } },
     fillText(text, x, y, maxWidth) { calls.text.push({ text, x, y, maxWidth }) },
-    drawImage(image, x, y, width, height) { calls.images.push({ image, x, y, width, height }) },
+    drawImage(image, ...args) { calls.images.push({ image, args }) },
   }
   const canvas = { width: 0, height: 0, getContext: () => context }
   return { calls, canvas }
 }
 
-test('one poster renders all passers and every original photo without changing aspect ratio', () => {
+test('one poster draws its artwork and all passers without stretching portraits', () => {
   const { canvas, calls } = stubCanvas()
   const logo = { naturalWidth: 512, naturalHeight: 512 }
-  const originalPhotos = Array.from({ length: 11 }, (_, index) => ({ naturalWidth: 320 + index * 5, naturalHeight: 480 }))
+  const background = { naturalWidth: 1024, naturalHeight: 1536 }
+  const originalPhotos = Array.from({ length: 11 }, (_, index) => ({
+    naturalWidth: index === 0 ? 480 : index === 1 ? 640 : 320 + index * 5,
+    naturalHeight: 480,
+  }))
   const passers = originalPhotos.map((photo, index) => ({
     name: `Passer ${index + 1}`,
     trackId: index % 2 === 0 ? 'oic_nw' : 'gmdss',
@@ -31,7 +35,7 @@ test('one poster renders all passers and every original photo without changing a
     photo,
   }))
 
-  renderGroupPoster(canvas, logo, '2026-11', passers)
+  renderGroupPoster(canvas, { background, emblem: logo }, '2026-11', passers)
 
   assert.equal(canvas.width, GROUP_POSTER_WIDTH)
   assert.equal(canvas.height, GROUP_POSTER_HEIGHT)
@@ -39,12 +43,19 @@ test('one poster renders all passers and every original photo without changing a
   assert.ok(calls.text.some(call => call.text.includes('NOVEMBER 2026')))
   assert.equal(calls.text.filter(call => call.text === '★').length, 2)
   for (const direction of ['N', 'E', 'S', 'W']) assert.ok(calls.text.some(call => call.text === direction))
+  assert.deepEqual(calls.images[0], { image: background, args: [0, 0, GROUP_POSTER_WIDTH, GROUP_POSTER_HEIGHT] })
   assert.equal(calls.images.filter(call => call.image === logo).length, 1)
   assert.equal(calls.images.filter(call => originalPhotos.includes(call.image)).length, passers.length)
   for (const photo of originalPhotos) {
     const drawn = calls.images.find(call => call.image === photo)
     assert.ok(drawn)
-    assert.ok(Math.abs(drawn.width / drawn.height - photo.naturalWidth / photo.naturalHeight) < 0.00001)
+    const [sourceX, sourceY, sourceWidth, sourceHeight, , , width, height] = drawn.args
+    assert.equal(sourceWidth, Math.min(photo.naturalWidth, photo.naturalHeight))
+    assert.equal(sourceX, (photo.naturalWidth - sourceWidth) / 2)
+    assert.equal(sourceY, 0)
+    assert.equal(sourceHeight, sourceWidth)
+    assert.equal(width, height)
+    assert.equal(width, calls.images.find(call => call.image === originalPhotos[0]).args[6])
   }
   for (const passer of passers) assert.ok(calls.text.some(call => call.text === passer.name.toUpperCase()))
 })
@@ -57,9 +68,10 @@ test('large monthly cohorts use the same export dimensions and render the last c
     date: '2026-11-30',
     photo: { naturalWidth: 400, naturalHeight: 500 },
   }))
-  renderGroupPoster(canvas, { naturalWidth: 512, naturalHeight: 512 }, '2026-11', passers)
+  const artwork = { background: { naturalWidth: 1024, naturalHeight: 1536 }, emblem: { naturalWidth: 512, naturalHeight: 512 } }
+  renderGroupPoster(canvas, artwork, '2026-11', passers)
   assert.equal(canvas.width, GROUP_POSTER_WIDTH)
   assert.equal(canvas.height, GROUP_POSTER_HEIGHT)
   assert.ok(calls.text.some(call => call.text === 'CANDIDATE 40'))
-  assert.equal(calls.images.length, 41)
+  assert.equal(calls.images.length, 42)
 })
