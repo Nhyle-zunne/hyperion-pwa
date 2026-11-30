@@ -97,6 +97,41 @@ test('Botcake feed rejects malformed pagination and non-GET requests', async () 
   assert.equal((await requestFeed('', 'POST')).status, 405)
 })
 
+test('public Botcake feed permits cross-origin GET from the importer', async () => {
+  const response = await worker(new Request(
+    'https://hyperionmaritime.org/botcake-products.json?page=1&pageSize=50',
+    { headers: { Origin: 'https://botcake.io' } }
+  ), env)
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*')
+  assert.equal((await response.json()).total, 5)
+})
+
+test('public Botcake feed answers browser preflight requests', async () => {
+  const response = await worker(new Request(
+    'https://hyperionmaritime.org/botcake-products.json?page=1&pageSize=50',
+    { method: 'OPTIONS', headers: {
+      Origin: 'https://botcake.io',
+      'Access-Control-Request-Method': 'GET',
+      'Access-Control-Request-Headers': 'content-type'
+    } }
+  ), env)
+  assert.equal(response.status, 204)
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*')
+  assert.match(response.headers.get('Access-Control-Allow-Methods') || '', /GET/)
+  assert.equal(response.headers.get('Access-Control-Allow-Headers'), '*')
+})
+
+test('public Botcake feed supports HEAD checks without returning a body', async () => {
+  const response = await worker(new Request(
+    'https://hyperionmaritime.org/botcake-products.json?page=1&pageSize=50',
+    { method: 'HEAD', headers: { Origin: 'https://botcake.io' } }
+  ), env)
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*')
+  assert.equal(await response.text(), '')
+})
+
 test('Cloudflare runs the Worker before serving the static Botcake JSON', () => {
   const wrangler = readFileSync(new URL('../../wrangler.toml', import.meta.url), 'utf8')
   assert.match(wrangler, /run_worker_first\s*=\s*\[[^\]]*"\/botcake-products\.json"/)
