@@ -14,7 +14,7 @@ test('Individual and Group live in the same protected admin route and preserve s
   assert.match(parent, /ArrowLeft/)
   assert.match(parent, /Individual/)
   assert.match(parent, /Group/)
-  assert.match(parent, /<AdminGroupPosterGenerator\s*\/>/)
+  assert.match(parent, /<AdminGroupPosterGenerator key=\{groupPosterOwner\} ownerId=\{groupPosterOwner\} \/>/)
   assert.match(parent, /role="tabpanel"[^>]*hidden=/)
 })
 

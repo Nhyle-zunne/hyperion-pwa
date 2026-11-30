@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import AdminNavigation from '../components/AdminNavigation'
 import { useOfflineAdminAccess, useOnlineStatus } from '../hooks/useOfflineAdminAccess'
 import { usePosterPortraitGestures } from '../hooks/usePosterPortraitGestures'
@@ -28,7 +29,16 @@ export default function AdminPosterGeneratorScreen() {
   const offlineAccess = useOfflineAdminAccess(true, userId)
   const access = online ? onlineAccess : offlineAccess
   const [offlineAssetsReady, setOfflineAssetsReady] = useState<boolean | null>(null)
-  const [mode, setMode] = useState<'individual' | 'group'>('individual')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const mode = searchParams.get('mode') === 'group' ? 'group' : 'individual'
+  const groupPosterOwner = online ? userId : offlineAccess.ownerId
+
+  function setMode(nextMode: 'individual' | 'group') {
+    const params = new URLSearchParams(searchParams)
+    if (nextMode === 'group') params.set('mode', 'group')
+    else params.delete('mode')
+    setSearchParams(params, { replace: true })
+  }
 
   const [trackId, setTrackId] = useState(POSTER_TRACKS[0].id)
   const track = POSTER_TRACKS.find(option => option.id === trackId) || POSTER_TRACKS[0]
@@ -61,13 +71,15 @@ export default function AdminPosterGeneratorScreen() {
     }
     setAuthReady(false)
     let active = true
+    let receivedAuthEvent = false
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      receivedAuthEvent = true
       if (active) { setUserId(session?.user.id); setAuthReady(true) }
     })
     void supabase.auth.getUser()
-      .then(({ data }) => { if (active) setUserId(data.user?.id) })
-      .catch(() => { if (active) setUserId(undefined) })
-      .finally(() => { if (active) setAuthReady(true) })
+      .then(({ data }) => { if (active && !receivedAuthEvent) setUserId(data.user?.id) })
+      .catch(() => { if (active && !receivedAuthEvent) setUserId(undefined) })
+      .finally(() => { if (active && !receivedAuthEvent) setAuthReady(true) })
     return () => { active = false; subscription.unsubscribe() }
   }, [online])
 
@@ -176,7 +188,7 @@ export default function AdminPosterGeneratorScreen() {
     <AdminNavigation />
     <header className="admin-poster__heading">
       <h1>POSTER GENERATOR</h1>
-      <p>Create a Hyperion congratulatory poster for one passer or a full month of passers. Photos stay in this browser until you download.</p>
+      <p>Create a Hyperion congratulatory poster for one passer or a full month of passers. Photos are processed in this browser.</p>
       <p className="admin-poster__hint" role="status">
         {offlineAssetsReady && offlineAccess.allowed
           ? 'Ready to use offline on this device.'
@@ -281,7 +293,7 @@ export default function AdminPosterGeneratorScreen() {
     </div>
     </div>
     <div className="admin-poster__tabpanel" id="poster-group-panel" role="tabpanel" aria-labelledby="poster-group-tab" hidden={mode !== 'group'}>
-      <AdminGroupPosterGenerator />
+      {groupPosterOwner && <AdminGroupPosterGenerator key={groupPosterOwner} ownerId={groupPosterOwner} />}
     </div>
   </section>
 }

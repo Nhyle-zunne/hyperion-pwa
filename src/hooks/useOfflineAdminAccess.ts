@@ -17,7 +17,7 @@ export function useOnlineStatus() {
 
 export function useOfflineAdminAccess(enabled: boolean, userId?: string) {
   const revision = useLicenseStore(state => state.entitlementExpiryRevision)
-  const [result, setResult] = useState<{ userId?: string; revision: number; allowed: boolean } | null>(null)
+  const [result, setResult] = useState<{ userId?: string; revision: number; allowed: boolean; ownerId?: string } | null>(null)
 
   useEffect(() => {
     if (!enabled) {
@@ -30,7 +30,7 @@ export function useOfflineAdminAccess(enabled: boolean, userId?: string) {
     const verify = async () => {
       const current = ++request
       const snapshot = await getCachedOfflineEntitlementSnapshot(userId).catch(() => null)
-      if (active && current === request) setResult({ userId, revision, allowed: snapshot?.isAdmin === true })
+      if (active && current === request) setResult({ userId, revision, allowed: snapshot?.isAdmin === true, ownerId: snapshot?.userId })
     }
     const onStorage = (event: StorageEvent) => {
       if (event.key === null || event.key === 'hyperion-offline-entitlements' || event.key === 'hyperion-progress-owner') void verify()
@@ -49,5 +49,5 @@ export function useOfflineAdminAccess(enabled: boolean, userId?: string) {
   }, [enabled, userId, revision])
 
   const checked = enabled && result !== null && result.userId === userId && result.revision === revision
-  return { allowed: checked && result.allowed, checked: !enabled || checked }
+  return { allowed: checked && result.allowed, checked: !enabled || checked, ownerId: checked && result.allowed ? result.ownerId : undefined }
 }
