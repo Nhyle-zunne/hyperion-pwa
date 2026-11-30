@@ -178,3 +178,83 @@ test('uniform sleeves fade out before the closing message at default and lower p
     assert.ok(lowerMask.y2 <= 965, 'the uniform is fully transparent before the closing message begins at y=975')
   }
 })
+
+test('rank uniform stays fixed while head size and head offsets independently change the face', t => {
+  const drawings = []
+  const context = new Proxy({
+    measureText(text) {
+      const width = text.length * fontSize(this.font) * 0.4
+      return { width, actualBoundingBoxAscent: 50, actualBoundingBoxDescent: 8, actualBoundingBoxRight: width / 2 }
+    },
+    drawImage(image, ...bounds) { drawings.push({ image, bounds }) },
+    createLinearGradient() { return { addColorStop() {} } },
+  }, { get: (target, key) => target[key] ?? (() => {}) })
+  const canvas = { width: 0, height: 0, getContext: () => context }
+  const priorDocument = globalThis.document
+  globalThis.document = { createElement: () => ({ ...canvas }) }
+  t.after(() => { globalThis.document = priorDocument })
+
+  const shirt = { naturalWidth: 1400, naturalHeight: 1500 }
+  const head = { naturalWidth: 1400, naturalHeight: 1500 }
+  const content = {
+    track: POSTER_TRACKS[0], name: 'Officer', date: '2026-11-30', school: '', company: '',
+    portrait: shirt, uniformHead: head,
+    portraitFrame: { top: 25, bottom: 1495, headCenter: 700, headWidth: 420, uniformChinY: 510,
+      shoulderBounds: { left: -410, right: 413 }, bodyBounds: { left: -560, right: 560 } },
+    scalePercent: 100, xOffsetPercent: 0, yOffsetPercent: 0,
+  }
+  const renderAt = overrides => {
+    drawings.length = 0
+    renderPoster(canvas, { background: {}, closingMessage: { naturalWidth: 850, naturalHeight: 145 } }, { ...content, ...overrides })
+    return { shirt: drawings.filter(call => call.image === shirt), head: drawings.filter(call => call.image === head) }
+  }
+
+  const normal = renderAt({})
+  const adjusted = renderAt({ scalePercent: 135, xOffsetPercent: 8, yOffsetPercent: -6 })
+  assert.ok(normal.shirt.length > 0, 'uniform garment is rendered')
+  assert.deepEqual(adjusted.shirt, normal.shirt, 'uniform placement must not shift when adjusting only the face')
+  assert.equal(normal.head.length, 1, 'head is drawn as a separate layer')
+  assert.equal(adjusted.head.length, 1)
+  assert.ok(adjusted.head[0].bounds[2] > normal.head[0].bounds[2] * 1.3, 'head size slider visibly enlarges face')
+  assert.notEqual(adjusted.head[0].bounds[0], normal.head[0].bounds[0], 'horizontal offset moves the head')
+  assert.notEqual(adjusted.head[0].bounds[1], normal.head[0].bounds[1], 'vertical offset moves the head')
+  const chinY = bounds => bounds[1] + 510 * bounds[3] / 1500
+  assert.ok(Math.abs(chinY(adjusted.head[0].bounds) - chinY(normal.head[0].bounds) + 0.06 * 1254) < 1,
+    'zoom pivots around the chin, preserving the seal to the collar unless vertical offset is chosen')
+})
+
+test('without uniform replacement the full cutout responds to zoom and left/right sliders', t => {
+  const drawings = []
+  const context = new Proxy({
+    measureText(text) {
+      const width = text.length * fontSize(this.font) * 0.4
+      return { width, actualBoundingBoxAscent: 50, actualBoundingBoxDescent: 8, actualBoundingBoxRight: width / 2 }
+    },
+    drawImage(image, ...bounds) { drawings.push({ image, bounds }) },
+    createLinearGradient() { return { addColorStop() {} } },
+  }, { get: (target, key) => target[key] ?? (() => {}) })
+  const canvas = { width: 0, height: 0, getContext: () => context }
+  const priorDocument = globalThis.document
+  globalThis.document = { createElement: () => ({ ...canvas }) }
+  t.after(() => { globalThis.document = priorDocument })
+  const cutout = { naturalWidth: 900, naturalHeight: 1200 }
+  const data = {
+    track: POSTER_TRACKS[0], name: 'Officer', date: '2026-11-30', school: '', company: '',
+    portrait: cutout, portraitFrame: { top: 80, bottom: 1100, headCenter: 450, headWidth: 420 },
+    scalePercent: 100, xOffsetPercent: 0, yOffsetPercent: 0,
+  }
+  const at = overrides => {
+    drawings.length = 0
+    renderPoster(canvas, { background: {}, closingMessage: { naturalWidth: 850, naturalHeight: 145 } }, { ...data, ...overrides })
+    return drawings.filter(call => call.image === cutout)[0].bounds
+  }
+  const normal = at({})
+  const larger = at({ scalePercent: 140 })
+  const left = at({ xOffsetPercent: -16 })
+  const right = at({ xOffsetPercent: 16 })
+  const renderedWidth = bounds => bounds.length === 8 ? bounds[6] : bounds[2]
+  const renderedLeft = bounds => bounds.length === 8 ? bounds[4] : bounds[0]
+  assert.ok(renderedWidth(larger) >= renderedWidth(normal) * 1.3, 'the unmodified cutout can grow visibly')
+  assert.ok(renderedLeft(left) < renderedLeft(normal) - 75, 'moving left does not silently clamp')
+  assert.ok(renderedLeft(right) > renderedLeft(normal) + 75, 'moving right does not silently clamp')
+})

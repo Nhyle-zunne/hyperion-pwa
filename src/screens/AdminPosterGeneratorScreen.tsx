@@ -17,6 +17,8 @@ import './AdminPosterGeneratorScreen.css'
 type Portrait = { image: HTMLImageElement; frame: PortraitFrame }
 
 const DEFAULT_POSITION = { scalePercent: 100, xOffsetPercent: 0, yOffsetPercent: 0 }
+const HEAD_MOVE_LIMITS = { x: 4, y: 3 }
+const PHOTO_MOVE_LIMITS = { x: 16, y: 13 }
 
 function localDate() {
   const date = new Date()
@@ -65,14 +67,21 @@ export default function AdminPosterGeneratorScreen() {
   const [artwork, setArtwork] = useState<PosterArtwork | null>(null)
   const [originalPhoto, setOriginalPhoto] = useState<HTMLImageElement | null>(null)
   const [cutoutPhoto, setCutoutPhoto] = useState<Portrait | null>(null)
-  const [uniformResult, setUniformResult] = useState<{ source: Portrait; trackId: string; portrait?: Portrait } | null>(null)
+  const [uniformResult, setUniformResult] = useState<{
+    source: Portrait; trackId: string; frame?: PortraitFrame; body?: HTMLImageElement; head?: HTMLImageElement
+  } | null>(null)
   const [photoName, setPhotoName] = useState('')
   const [useUniform, setUseUniform] = useState(true)
   const [useOriginal, setUseOriginal] = useState(false)
   const [photoStatus, setPhotoStatus] = useState('Upload a candidate portrait to remove its background automatically.')
   const [photoBusy, setPhotoBusy] = useState(false)
   const [renderError, setRenderError] = useState('')
-  const [position, setPosition] = useState(DEFAULT_POSITION)
+  const [photoPosition, setPhotoPosition] = useState(DEFAULT_POSITION)
+  const [headPosition, setHeadPosition] = useState(DEFAULT_POSITION)
+  const uniformPhoto = uniformResult?.source === cutoutPhoto && uniformResult?.trackId === trackId ? uniformResult : null
+  const uniformActive = Boolean(!useOriginal && useUniform && uniformPhoto?.body && uniformPhoto.head)
+  const position = uniformActive ? headPosition : photoPosition
+  const setPosition = uniformActive ? setHeadPosition : setPhotoPosition
   const { scalePercent, xOffsetPercent, yOffsetPercent } = position
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const portraitLayerRef = useRef<HTMLCanvasElement | null>(null)
@@ -125,10 +134,10 @@ export default function AdminPosterGeneratorScreen() {
     setPhotoStatus('Background removed. Fitting the rank uniform and shoulder boards…')
     void (async () => {
       const prepared = await composeUniformPortrait(cutoutPhoto.image, cutoutPhoto.frame, trackId)
-      const image = await loadPhoto(prepared.blob)
+      const [body, head] = await Promise.all([loadPhoto(prepared.bodyBlob), loadPhoto(prepared.headBlob)])
       if (!active) return
-      setUniformResult({ source: cutoutPhoto, trackId, portrait: { image, frame: prepared.frame } })
-      setPhotoStatus('Rank uniform ready. Adjust the portrait position or select the original photo if needed.')
+      setUniformResult({ source: cutoutPhoto, trackId, body, head, frame: prepared.frame })
+      setPhotoStatus('Dress uniform ready. Adjust the head separately from the uniform, or use the original photo.')
     })().catch(error => {
       if (!active) return
       setUniformResult({ source: cutoutPhoto, trackId })
@@ -137,22 +146,22 @@ export default function AdminPosterGeneratorScreen() {
     return () => { active = false }
   }, [cutoutPhoto, trackId])
 
-  const hasCurrentUniformResult = uniformResult?.source === cutoutPhoto && uniformResult?.trackId === trackId
-  const uniformPhoto = hasCurrentUniformResult ? uniformResult?.portrait : undefined
-  const uniformBusy = Boolean(cutoutPhoto && !hasCurrentUniformResult)
-  const portrait = useOriginal ? originalPhoto : (useUniform ? uniformPhoto?.image : null) || cutoutPhoto?.image || originalPhoto
-  const portraitFrame = useOriginal ? undefined : (useUniform ? uniformPhoto?.frame : null) || cutoutPhoto?.frame
+  const uniformBusy = Boolean(cutoutPhoto && !uniformPhoto)
+  const portrait = useOriginal ? originalPhoto : (uniformActive ? uniformPhoto?.body : null) || cutoutPhoto?.image || originalPhoto
+  const portraitFrame = useOriginal ? undefined : (uniformActive ? uniformPhoto?.frame : null) || cutoutPhoto?.frame
+  const uniformHead = uniformActive ? uniformPhoto?.head : null
   const gestures = usePosterPortraitGestures(canvasRef, portraitLayerRef,
-    Boolean(access.allowed && artwork && portrait && !photoBusy && !uniformBusy && !renderError), position, setPosition)
+    Boolean(access.allowed && artwork && portrait && !photoBusy && !uniformBusy && !renderError),
+    position, setPosition, uniformActive ? HEAD_MOVE_LIMITS : PHOTO_MOVE_LIMITS)
   useEffect(() => {
     if (!artwork || !canvasRef.current || !access.allowed) return
     try {
-      portraitLayerRef.current = renderPoster(canvasRef.current, artwork, { track, name, date, school, company, portrait, portraitFrame, ...position }) ?? null
+      portraitLayerRef.current = renderPoster(canvasRef.current, artwork, { track, name, date, school, company, portrait, portraitFrame, uniformHead, ...position }) ?? null
       setRenderError('')
     } catch (error) {
       setRenderError(error instanceof Error ? error.message : 'Could not render the poster.')
     }
-  }, [artwork, access.allowed, track, name, date, school, company, portrait, portraitFrame, position])
+  }, [artwork, access.allowed, track, name, date, school, company, portrait, portraitFrame, uniformHead, position])
 
   async function loadPhoto(blob: Blob) {
     const image = new Image()
@@ -184,7 +193,8 @@ export default function AdminPosterGeneratorScreen() {
       const original = await loadPhoto(file)
       if (request !== photoRequestRef.current) return
       opened = true
-      resetPhotoPosition()
+      setPhotoPosition(DEFAULT_POSITION)
+      setHeadPosition(DEFAULT_POSITION)
       setOriginalPhoto(original)
       setPhotoName(file.name)
       setCutoutPhoto(null)
@@ -287,20 +297,20 @@ export default function AdminPosterGeneratorScreen() {
         {photoName && <small className="admin-poster__hint">Selected photo: {photoName}</small>}
         <p className="admin-poster__hint" role="status" aria-live="polite">{photoStatus}</p>
         {cutoutPhoto && <>
-          <label className="admin-poster__checkbox"><input type="checkbox" checked={useUniform && !useOriginal} disabled={!uniformPhoto}
+          <label className="admin-poster__checkbox"><input type="checkbox" checked={useUniform && !useOriginal} disabled={!uniformPhoto?.body}
             onChange={event => { setUseUniform(event.target.checked); setUseOriginal(false) }} />Replace clothing with rank uniform (2 / 3 / 4 bars)</label>
           <label className="admin-poster__checkbox"><input type="checkbox" checked={useOriginal}
             onChange={event => setUseOriginal(event.target.checked)} />Use original photo without background removal</label>
         </>}
 
         <div className="admin-poster__sliders">
-          <label htmlFor="poster-scale">Portrait size <output>{scalePercent}%</output></label>
+          <label htmlFor="poster-scale">{uniformActive ? 'Head size' : 'Portrait size'} <output>{scalePercent}%</output></label>
           <input id="poster-scale" type="range" min="70" max="140" step="1" value={scalePercent} onChange={event => setPosition({ ...position, scalePercent: Number(event.target.value) })} />
-          <label htmlFor="poster-horizontal">Move horizontally <output>{xOffsetPercent > 0 ? '+' : ''}{xOffsetPercent}%</output></label>
-          <input id="poster-horizontal" type="range" min="-16" max="16" step="1" value={xOffsetPercent} onChange={event => setPosition({ ...position, xOffsetPercent: Number(event.target.value) })} />
-          <label htmlFor="poster-vertical">Move vertically <output>{yOffsetPercent > 0 ? '+' : ''}{yOffsetPercent}%</output></label>
-          <input id="poster-vertical" type="range" min="-13" max="13" step="1" value={yOffsetPercent} onChange={event => setPosition({ ...position, yOffsetPercent: Number(event.target.value) })} />
-          <button type="button" className="btn btn-outline" onClick={resetPhotoPosition}>RESET PHOTO POSITION</button>
+          <label htmlFor="poster-horizontal">{uniformActive ? 'Move head horizontally' : 'Move horizontally'} <output>{xOffsetPercent > 0 ? '+' : ''}{xOffsetPercent}%</output></label>
+          <input id="poster-horizontal" type="range" min={uniformActive ? -4 : -16} max={uniformActive ? 4 : 16} step="1" value={xOffsetPercent} onChange={event => setPosition({ ...position, xOffsetPercent: Number(event.target.value) })} />
+          <label htmlFor="poster-vertical">{uniformActive ? 'Move head vertically' : 'Move vertically'} <output>{yOffsetPercent > 0 ? '+' : ''}{yOffsetPercent}%</output></label>
+          <input id="poster-vertical" type="range" min={uniformActive ? -3 : -13} max={uniformActive ? 3 : 13} step="1" value={yOffsetPercent} onChange={event => setPosition({ ...position, yOffsetPercent: Number(event.target.value) })} />
+          <button type="button" className="btn btn-outline" onClick={resetPhotoPosition}>{uniformActive ? 'RESET HEAD POSITION' : 'RESET PHOTO POSITION'}</button>
         </div>
 
         <h2>CONGRATULATORY POST</h2>
@@ -324,10 +334,10 @@ export default function AdminPosterGeneratorScreen() {
         {portrait && !photoBusy && !uniformBusy && <div className="admin-poster__portrait-tools">
           <button type="button" className="btn btn-outline" aria-pressed={gestures.active}
             disabled={!artwork || Boolean(renderError)} onClick={() => gestures.select(!gestures.active)}>
-            Adjust portrait in preview
+            {uniformActive ? 'Adjust head in preview' : 'Adjust portrait in preview'}
           </button>
           <p id="poster-gesture-help" className="admin-poster__hint">
-            {gestures.active ? 'Drag to move. Scroll or pinch to resize.' : 'Click or tap the portrait to select it.'}
+            {gestures.active ? (uniformActive ? 'Drag to fine-adjust the head. Scroll or pinch to resize the head.' : 'Drag to move. Scroll or pinch to resize.') : (uniformActive ? 'Click or tap the portrait to select head adjustments.' : 'Click or tap the portrait to select it.')}
           </p>
         </div>}
         <canvas ref={canvasRef} className={`admin-poster__canvas${gestures.active ? ' admin-poster__canvas--editing' : ''}`}

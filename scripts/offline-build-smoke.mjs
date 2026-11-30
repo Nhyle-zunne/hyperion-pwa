@@ -48,7 +48,7 @@ const requiredOfflineAssets = [
   'index.html',
   'manifest.webmanifest',
   'posters/group-maritime-background.webp',
-  'posters/maritime-officer-arms.webp',
+  'posters/maritime-officer-dress-uniform.webp',
   'posters/allura-latin.woff2',
   'install/ios/step-1.jpeg',
   'install/ios/step-6.jpeg'
@@ -67,8 +67,10 @@ for (const url of uniformBoardPhotoUrls) {
   assert.ok(files.includes(url.slice(1)), `Production publishes the supplied board photo at ${url}`);
   assert.ok(!serviceWorker.includes(url), 'Board photos stay out of the shared app precache');
 }
-assert.ok(files.includes('posters/maritime-officer-uniform.webp'), 'Production publishes the local rank uniform template');
-assert.ok(serviceWorker.includes('posters/maritime-officer-uniform.webp'), 'Rank uniform template works offline');
+assert.ok(files.includes('posters/maritime-officer-dress-uniform.webp'), 'Production publishes the full-sleeve dress uniform template');
+assert.ok(serviceWorker.includes('posters/maritime-officer-dress-uniform.webp'), 'Dress uniform template works offline');
+assert.ok(!files.includes('posters/maritime-officer-arms.webp'), 'Skin-colored arm extension is no longer shipped');
+assert.ok(!files.includes('posters/maritime-officer-uniform.webp'), 'Open-collar shirt is no longer shipped');
 assert.ok(serviceWorker.includes('hyperion-poster-assets-v1'), 'Poster assets have an on-demand offline cache');
 assert.ok(serviceWorker.includes('shoulder-boards'), 'Board photos use the poster runtime cache');
 for (const file of portraitRuntime) {
