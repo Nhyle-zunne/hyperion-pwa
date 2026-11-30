@@ -4,7 +4,7 @@ const MOVE_X_LIMIT = 16
 const MOVE_Y_LIMIT = 13
 const MIN_ZOOM = 70
 const MAX_ZOOM = 140
-type MoveLimits = { x: number; y: number }
+type MoveLimits = { x: number; y: number; yMax?: number }
 const DEFAULT_MOVE_LIMITS: MoveLimits = { x: MOVE_X_LIMIT, y: MOVE_Y_LIMIT }
 
 type Point = { x: number; y: number }
@@ -86,7 +86,7 @@ export function usePosterPortraitGestures(
     const { width, height } = event.currentTarget.getBoundingClientRect()
     update({
       xOffsetPercent: clamp(Math.round(initial.xOffsetPercent + (current.center.x - center.x) / width * 100), -moveLimits.x, moveLimits.x),
-      yOffsetPercent: clamp(Math.round(initial.yOffsetPercent + (current.center.y - center.y) / height * 100), -moveLimits.y, moveLimits.y),
+      yOffsetPercent: clamp(Math.round(initial.yOffsetPercent + (current.center.y - center.y) / height * 100), -moveLimits.y, moveLimits.yMax ?? moveLimits.y),
       scalePercent: distance > 0
         ? clamp(Math.round(initial.scalePercent * current.distance / distance), MIN_ZOOM, MAX_ZOOM)
         : initial.scalePercent,

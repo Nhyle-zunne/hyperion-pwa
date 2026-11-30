@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { getUniformBoardPhoto, uniformHeadPlacement, drawUniformInsignia, drawUniformNeck, drawUniformNeckFront, clearUniformNeckInset, uniformCollarPlacement } from '../../src/lib/posterUniformRanks.mjs'
+import { getUniformBoardPhoto, uniformHeadPlacement, drawUniformInsignia, drawPresetUniformNeck, sampleUniformNeckTone, clearUniformNeckInset, uniformCollarPlacement } from '../../src/lib/posterUniformRanks.mjs'
 
 test('every licensure track selects the correct uploaded shoulder board photo', () => {
   for (const [track, photo] of Object.entries({
@@ -54,60 +54,47 @@ test('standing collar leaves a short natural neck between the chin and its inner
   for (const chin of [{ x: 682, y: 540 }, { x: 731, y: 672 }]) {
     const collar = uniformCollarPlacement(chin, 1.1, 1400, 1120)
     assert.equal(collar.left + 560, chin.x)
-    assert.equal(collar.top + 115 * 1.1, chin.y)
+    assert.equal(collar.top + 100 * 1.1, chin.y)
     assert.equal(collar.frontTop, chin.y)
     assert.ok(collar.frontTop < collar.neckEnd)
   }
 })
 
-test('neck backing uses the original portrait under the jaw and reaches the collar opening', () => {
+test('preset neck is a shaded fixed shape behind the dress collar, not stretched portrait pixels', () => {
   const actions = []
   const context = {
+    globalCompositeOperation: 'source-over',
     save() { actions.push('save') }, restore() { actions.push('restore') },
     beginPath() { actions.push('path') }, moveTo(x, y) { actions.push(['moveTo', x, y]) },
     bezierCurveTo(...args) { actions.push(['curve', ...args]) },
     closePath() {}, clip() { actions.push('clip') },
-    drawImage(...args) { actions.push(['drawImage', ...args]) },
+    createLinearGradient(...args) { actions.push(['gradient', ...args]); return { addColorStop: (offset, color) => actions.push(['stop', offset, color]) } },
+    fillRect(...args) { actions.push(['fill', ...args, this.globalCompositeOperation]) },
   }
-  const jaw = Array.from({ length: 21 }, (_, index) => ({ x: 590 + 11 * index, y: 438 + 102 * Math.sin(Math.PI * index / 20) }))
-  const chin = jaw[10]
-  const portrait = { naturalWidth: 500, naturalHeight: 700 }
-  drawUniformNeck(context, portrait, { left: 150, top: 15, scale: 1.3 }, jaw)
-  const move = actions.find(action => Array.isArray(action) && action[0] === 'moveTo')
+  drawPresetUniformNeck(context, { r: 190, g: 130, b: 103 })
+  const top = actions.find(action => Array.isArray(action) && action[0] === 'moveTo')[2]
   const curves = actions.filter(action => Array.isArray(action) && action[0] === 'curve')
-  const samples = actions.filter(action => Array.isArray(action) && action[0] === 'drawImage')
-  assert.ok(move[2] < chin.y, 'skin begins behind the jaw')
-  assert.ok(move[1] <= chin.x - 75, 'neck backing reaches the corners of the jaw without blue gaps')
-  assert.ok(curves.some(action => action.some(value => typeof value === 'number' && value > chin.y + 20)), 'neck extends into the inner collar')
-  assert.equal(samples.length, 2, 'uses jaw skin as a fallback if the source was cropped before the neck')
-  assert.equal(samples[0].length, 10, 'jaw skin is sampled with source and destination rectangles')
-  assert.ok(samples[0][9] >= 45, 'fallback skin reaches down inside the dress collar')
-  assert.deepEqual(samples[1], ['drawImage', portrait, 150, 15, 650, 910])
-  assert.ok(actions.indexOf('clip') < actions.findIndex(action => Array.isArray(action) && action[0] === 'drawImage'))
+  const bottom = Math.max(...curves.flatMap(([, , y1, , y2, , y3]) => [y1, y2, y3]))
+  assert.ok(top < 15, 'neck extends up behind the jaw')
+  assert.ok(bottom >= 190, 'neck extends well beneath the standing collar')
+  const maxMove = 1254 * 0.02
+  const scaleY = 1400 / 1268 * 0.44
+  const scaleX = 1120 / 1268 * 0.44
+  assert.ok((100 - top) * scaleY > maxMove, 'neck covers the maximum upward head movement')
+  assert.ok((bottom - 100) * scaleY > maxMove, 'neck covers the maximum downward head movement')
+  assert.ok(((710 - 558) / 2) * scaleX > maxMove, 'neck stays under the chin at horizontal head limits')
+  assert.ok(actions.filter(action => Array.isArray(action) && action[0] === 'fill').every(action => action.at(-1) === 'destination-over'), 'neck cannot cover the collar or insignia')
+  assert.ok(actions.filter(action => Array.isArray(action) && action[0] === 'stop').length >= 3, 'neck has natural side shading')
+  assert.ok(actions.every(action => !Array.isArray(action) || action[0] !== 'drawImage'), 'never stretches a skin strip')
   assert.equal(actions.at(-1), 'restore')
 })
 
-test('the front neck is clipped to a narrow central opening, away from collar insignia', () => {
-  const points = []
-  const context = {
-    save() {}, restore() {}, beginPath() {}, closePath() {}, clip() { points.push(['clip']) },
-    moveTo(x, y) { points.push(['move', x, y]) },
-    bezierCurveTo(...args) { points.push(['curve', ...args]) },
-    drawImage(image, ...args) { points.push(['image', image, ...args]) },
-  }
-  const jaw = Array.from({ length: 21 }, (_, i) => ({ x: 700 + 12 * (i - 10), y: 430 + 65 * Math.sin(Math.PI * i / 20) }))
-  const chin = jaw[10]
-  const neck = { naturalWidth: 1400, naturalHeight: 1500 }
-  drawUniformNeckFront(context, neck, jaw)
-  const move = points.find(point => point[0] === 'move')
-  const curves = points.filter(point => point[0] === 'curve')
-  const image = points.findIndex(point => point[0] === 'image')
-  assert.ok(move[2] < chin.y && move[1] <= chin.x - 95, 'the neck overlaps the full lower jaw')
-  assert.ok(curves.some(point => point[6] > chin.y + 20), 'the skin covers the shallow neckline gap')
-  assert.ok(curves.every(point => point[6] <= chin.y + 36), 'foreground skin never reaches the gold button')
-  assert.ok(curves.filter(point => point[6] >= chin.y + 20).every(point => Math.abs(point[5] - chin.x) < 28), 'skin tapers before the gold collar anchors')
-  assert.ok(points.findIndex(point => point[0] === 'clip') < image, 'the front skin is masked before compositing')
-  assert.deepEqual(points[image], ['image', neck, 0, 0])
+test('preset neck shade matches face complexion without relying on any source neck pixels', () => {
+  const data = Uint8ClampedArray.from(Array.from({ length: 16 * 16 }, () => [175, 119, 93, 255]).flat())
+  const context = { getImageData(x, y, width, height) { assert.equal(width, 16); assert.equal(height, 16); return { data } } }
+  assert.deepEqual(sampleUniformNeckTone(context, { x: 700, y: 420 }), { r: 175, g: 119, b: 93 })
+  const transparent = { getImageData() { return { data: new Uint8ClampedArray(16 * 16 * 4) } } }
+  assert.deepEqual(sampleUniformNeckTone(transparent, { x: 700, y: 420 }), { r: 190, g: 130, b: 103 })
 })
 
 test('uniform placeholder is removed only in the interior of the standing collar', () => {
@@ -129,8 +116,8 @@ test('uniform placeholder is removed only in the interior of the standing collar
   assert.equal(actions.at(-1)[0], 'restore')
 })
 
-test('front neck is baked into the fixed uniform, not the movable face image', () => {
+test('the neck is baked into the fixed tunic, and only the head is movable', () => {
   const source = readFileSync(new URL('../../src/lib/posterUniform.ts', import.meta.url), 'utf8')
-  assert.match(source, /drawUniformNeckFront\(shirtCtx, neckLayer, jaw\)/)
-  assert.doesNotMatch(source, /drawUniformNeckFront\(headCtx, neckLayer, jaw\)/)
+  assert.match(source, /drawPresetUniformNeck\(shirtCtx, sampleUniformNeckTone\(headCtx, chin\)\)/)
+  assert.doesNotMatch(source, /neckBlob|drawUniformNeckFront|drawUniformNeck\(/)
 })

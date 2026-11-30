@@ -1,6 +1,6 @@
 import type { PortraitFrame } from './posterAlpha.mjs'
 import { locatePortraitJaw } from './posterPortrait'
-import { clearUniformNeckInset, drawUniformInsignia, drawUniformNeck, drawUniformNeckFront, getUniformBoardPhoto, UNIFORM_BOARD_BOUNDS, uniformCollarPlacement, uniformHeadPlacement } from './posterUniformRanks.mjs'
+import { clearUniformNeckInset, drawPresetUniformNeck, drawUniformInsignia, getUniformBoardPhoto, sampleUniformNeckTone, UNIFORM_BOARD_BOUNDS, uniformCollarPlacement, uniformHeadPlacement } from './posterUniformRanks.mjs'
 
 const UNIFORM_URL = '/posters/maritime-officer-dress-uniform.webp'
 const CANVAS_WIDTH = 1400
@@ -31,7 +31,7 @@ function canvasBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   })
 }
 
-/** Crop the source to the head and neck before the collar is layered over it. */
+/** Crop the source to the head; the neck is already part of the tunic. */
 function drawHead(
   ctx: CanvasRenderingContext2D, cutout: HTMLImageElement,
   placement: ReturnType<typeof uniformHeadPlacement>, jaw: { x: number; y: number }[],
@@ -74,6 +74,13 @@ export async function composeUniformPortrait(cutout: HTMLImageElement, frame: Po
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('Canvas is unavailable for portrait processing.')
 
+  const headLayer = document.createElement('canvas')
+  headLayer.width = CANVAS_WIDTH
+  headLayer.height = CANVAS_HEIGHT
+  const headCtx = headLayer.getContext('2d')
+  if (!headCtx) throw new Error('Canvas is unavailable for portrait processing.')
+  drawHead(headCtx, cutout, placement, jaw)
+
   const ratio = CANVAS_WIDTH / uniform.naturalWidth
   const widthRatio = UNIFORM_WIDTH / uniform.naturalWidth
   const collar = uniformCollarPlacement(chin, ratio, CANVAS_WIDTH, UNIFORM_WIDTH)
@@ -88,34 +95,16 @@ export async function composeUniformPortrait(cutout: HTMLImageElement, frame: Po
   shirtCtx.drawImage(uniform, 0, 0)
   clearUniformNeckInset(shirtCtx)
   drawUniformInsignia(shirtCtx, boardPhoto)
+  drawPresetUniformNeck(shirtCtx, sampleUniformNeckTone(headCtx, chin))
   shirtCtx.restore()
 
-  const neckLayer = document.createElement('canvas')
-  neckLayer.width = CANVAS_WIDTH
-  neckLayer.height = CANVAS_HEIGHT
-  const neckCtx = neckLayer.getContext('2d')
-  if (!neckCtx) throw new Error('Canvas is unavailable for neck processing.')
-  drawUniformNeck(neckCtx, cutout, placement, jaw)
-  // Front skin belongs to the stationary collar, not the movable face image.
-  // Head slider adjustments must never drag this overlap across gold anchors.
-  drawUniformNeckFront(shirtCtx, neckLayer, jaw)
-
-  const headLayer = document.createElement('canvas')
-  headLayer.width = CANVAS_WIDTH
-  headLayer.height = CANVAS_HEIGHT
-  const headCtx = headLayer.getContext('2d')
-  if (!headCtx) throw new Error('Canvas is unavailable for portrait processing.')
-  drawHead(headCtx, cutout, placement, jaw)
-
-  ctx.drawImage(neckLayer, 0, 0)
   ctx.drawImage(shirt, 0, 0)
-  // The face remains independent; the collar skin cannot move over insignia.
+  // The face remains independent; the preset neck cannot move over insignia.
   ctx.drawImage(headLayer, 0, 0)
 
   return {
     blob: await canvasBlob(canvas),
     bodyBlob: await canvasBlob(shirt),
-    neckBlob: await canvasBlob(neckLayer),
     headBlob: await canvasBlob(headLayer),
     frame: {
       top: 25, bottom: CANVAS_HEIGHT - 5, headCenter: 700, headWidth: 420, uniformChinY: chin.y,

@@ -15,7 +15,6 @@ export type PosterContent = {
   portrait: HTMLImageElement | null
   portraitFrame?: PortraitFrame
   uniformHead?: HTMLImageElement | null
-  uniformNeck?: HTMLImageElement | null
   scalePercent: number
   xOffsetPercent: number
   yOffsetPercent: number
@@ -165,10 +164,6 @@ function drawPortrait(ctx: CanvasRenderingContext2D, portrait: HTMLImageElement,
         placement.headCenter + xOffset - frame.headCenter * headScale,
         headOriginY, image.naturalWidth * headScale, image.naturalHeight * headScale)
     }
-
-    // The broad neck backing fills gaps behind the standing collar; the
-    // separately moving head image contains a tightly masked front neck seam.
-    if (fixedUniform && data.uniformNeck) drawAdjustedHeadLayer(data.uniformNeck)
 
     if (blend.extension > 0) {
       const sourceWidth = portrait.naturalWidth

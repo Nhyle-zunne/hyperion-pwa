@@ -27,9 +27,8 @@ export function uniformHeadPlacement(frame) {
 
 export function uniformCollarPlacement(chin, shirtScale, canvasWidth, shirtWidth) {
   const neckEnd = chin.y + 53
-  // Lower the collar slightly below the jaw so the candidate's own neck can
-  // bridge the opening. The previous 145px anchor hid the neck entirely.
-  const necklineTipY = 115
+  // Leave a short visible preset neck between the adjustable face and collar.
+  const necklineTipY = 100
   const left = Math.max(0, Math.min(chin.x - shirtWidth / 2, canvasWidth - shirtWidth))
   return { left, top: chin.y - necklineTipY * shirtScale, frontTop: chin.y, neckEnd }
 }
@@ -57,52 +56,46 @@ export function clearUniformNeckInset(ctx) {
   ctx.restore()
 }
 
-/** Retain a wide natural neck behind the upright collar to cover any gaps. */
-export function drawUniformNeck(ctx, cutout, placement, jaw) {
-  const chin = jaw[10]
-  const halfWidth = Math.max(95, Math.min(125, Math.abs(jaw[13].x - jaw[7].x) * 1.05))
-  const topHalfWidth = halfWidth * 1.06
-  const top = chin.y - 30
-  const bottom = chin.y + 53
-  ctx.save()
-  ctx.beginPath()
-  ctx.moveTo(chin.x - topHalfWidth, top)
-  ctx.bezierCurveTo(chin.x - topHalfWidth, chin.y + 6, chin.x - halfWidth, chin.y + 20, chin.x - halfWidth, bottom)
-  ctx.bezierCurveTo(chin.x, bottom + 7, chin.x + halfWidth, bottom + 7, chin.x + halfWidth, bottom)
-  ctx.bezierCurveTo(chin.x + halfWidth, chin.y + 20, chin.x + topHalfWidth, chin.y + 6, chin.x + topHalfWidth, top)
-  ctx.closePath()
-  ctx.clip()
-  // A head-only upload may not contain any neck pixels. Extend a narrow strip
-  // of the person's own chin skin beneath the jaw instead of exposing the
-  // poster background or substituting a generic skin tone.
-  const sourceX = (chin.x - placement.left) / placement.scale
-  const sourceY = (chin.y - placement.top) / placement.scale
-  const sampleWidth = Math.max(1, Math.min(cutout.naturalWidth, halfWidth * 2 / placement.scale))
-  const sampleHeight = Math.max(1, Math.min(cutout.naturalHeight, 24 / placement.scale))
-  const sampleLeft = Math.max(0, Math.min(cutout.naturalWidth - sampleWidth, sourceX - sampleWidth / 2))
-  const sampleTop = Math.max(0, Math.min(cutout.naturalHeight - sampleHeight, sourceY - sampleHeight - 6 / placement.scale))
-  ctx.drawImage(cutout, sampleLeft, sampleTop, sampleWidth, sampleHeight,
-    chin.x - halfWidth, chin.y - 10, halfWidth * 2, bottom - chin.y + 10)
-  // Where the photo already includes a natural neck it replaces the fallback.
-  ctx.drawImage(cutout, placement.left, placement.top,
-    cutout.naturalWidth * placement.scale, cutout.naturalHeight * placement.scale)
-  ctx.restore()
+const DEFAULT_NECK_TONE = Object.freeze({ r: 190, g: 130, b: 103 })
+
+/** Match the preset neck's color to the face without stretching any face pixels. */
+export function sampleUniformNeckTone(ctx, chin) {
+  const pixels = ctx.getImageData(Math.round(chin.x) - 8, Math.round(chin.y) - 52, 16, 16).data
+  let r = 0; let g = 0; let b = 0; let count = 0
+  for (let index = 0; index < pixels.length; index += 4) {
+    if (pixels[index + 3] < 200) continue
+    r += pixels[index]; g += pixels[index + 1]; b += pixels[index + 2]; count++
+  }
+  return count ? { r: Math.round(r / count), g: Math.round(g / count), b: Math.round(b / count) } : DEFAULT_NECK_TONE
 }
 
-/** Bring only the central neckline over the collar; protect the gold anchors. */
-export function drawUniformNeckFront(ctx, neckLayer, jaw) {
-  const chin = jaw[10]
-  const width = Math.max(122, Math.min(155, Math.abs(jaw[13].x - jaw[7].x) * 1.4))
+/** A fixed neck inside the tunic, shaded and always behind its standing collar. */
+export function drawPresetUniformNeck(ctx, tone) {
+  const shade = brightness => `rgb(${[tone.r, tone.g, tone.b].map(value => Math.max(0, Math.min(255, Math.round(value * brightness)))).join(', ')})`
   ctx.save()
+  ctx.globalCompositeOperation = 'destination-over'
   ctx.beginPath()
-  ctx.moveTo(chin.x - width, chin.y - 27)
-  ctx.bezierCurveTo(chin.x - width + 5, chin.y - 4, chin.x - 90, chin.y + 1, chin.x - 42, chin.y + 12)
-  ctx.bezierCurveTo(chin.x - 28, chin.y + 24, chin.x - 10, chin.y + 29, chin.x, chin.y + 34)
-  ctx.bezierCurveTo(chin.x + 10, chin.y + 29, chin.x + 28, chin.y + 24, chin.x + 42, chin.y + 12)
-  ctx.bezierCurveTo(chin.x + 90, chin.y + 1, chin.x + width - 5, chin.y - 4, chin.x + width, chin.y - 27)
+  ctx.moveTo(579, -27)
+  ctx.bezierCurveTo(565, 5, 552, 118, 558, 180)
+  ctx.bezierCurveTo(596, 195, 672, 195, 710, 180)
+  ctx.bezierCurveTo(716, 118, 703, 5, 686, -27)
   ctx.closePath()
   ctx.clip()
-  ctx.drawImage(neckLayer, 0, 0)
+  const gradient = ctx.createLinearGradient(555, 0, 715, 0)
+  gradient.addColorStop(0, shade(0.76))
+  gradient.addColorStop(0.2, shade(0.93))
+  gradient.addColorStop(0.52, shade(1.05))
+  gradient.addColorStop(0.82, shade(0.94))
+  gradient.addColorStop(1, shade(0.74))
+  // Subtle shade immediately under the chin makes the preset meet the face.
+  const shadow = ctx.createLinearGradient(0, 5, 0, 120)
+  shadow.addColorStop(0, 'rgba(62, 31, 20, 0.22)')
+  shadow.addColorStop(0.32, 'rgba(62, 31, 20, 0.05)')
+  shadow.addColorStop(1, 'rgba(62, 31, 20, 0)')
+  ctx.fillStyle = shadow
+  ctx.fillRect(550, -28, 170, 224)
+  ctx.fillStyle = gradient
+  ctx.fillRect(550, -28, 170, 224)
   ctx.restore()
 }
 
