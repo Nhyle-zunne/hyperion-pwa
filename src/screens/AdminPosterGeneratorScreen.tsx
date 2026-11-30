@@ -9,6 +9,7 @@ import { createPosterCaption, POSTER_CAPTION_STYLES } from '../lib/posterCaption
 import type { PortraitFrame } from '../lib/posterAlpha.mjs'
 import { preparePortraitAssets, removePortraitBackground } from '../lib/posterPortrait'
 import { downloadPoster, loadPosterArtwork, renderPoster, type PosterArtwork } from '../lib/renderPoster'
+import AdminGroupPosterGenerator from './AdminGroupPosterGenerator'
 import './AdminPosterGeneratorScreen.css'
 
 const DEFAULT_POSITION = { scalePercent: 100, xOffsetPercent: 0, yOffsetPercent: 0 }
@@ -27,6 +28,7 @@ export default function AdminPosterGeneratorScreen() {
   const offlineAccess = useOfflineAdminAccess(true, userId)
   const access = online ? onlineAccess : offlineAccess
   const [offlineAssetsReady, setOfflineAssetsReady] = useState<boolean | null>(null)
+  const [mode, setMode] = useState<'individual' | 'group'>('individual')
 
   const [trackId, setTrackId] = useState(POSTER_TRACKS[0].id)
   const track = POSTER_TRACKS.find(option => option.id === trackId) || POSTER_TRACKS[0]
@@ -174,7 +176,7 @@ export default function AdminPosterGeneratorScreen() {
     <AdminNavigation />
     <header className="admin-poster__heading">
       <h1>POSTER GENERATOR</h1>
-      <p>Create a Hyperion congratulatory poster for any licensure track. Everything stays in this browser until you download.</p>
+      <p>Create a Hyperion congratulatory poster for one passer or a full month of passers. Photos stay in this browser until you download.</p>
       <p className="admin-poster__hint" role="status">
         {offlineAssetsReady && offlineAccess.allowed
           ? 'Ready to use offline on this device.'
@@ -184,6 +186,22 @@ export default function AdminPosterGeneratorScreen() {
       </p>
     </header>
 
+    <div className="admin-poster__mode-tabs" role="tablist" aria-label="Poster type" onKeyDown={event => {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+      event.preventDefault()
+      const nextMode = mode === 'individual' ? 'group' : 'individual'
+      setMode(nextMode)
+      document.getElementById(`poster-${nextMode}-tab`)?.focus()
+    }}>
+      <button type="button" role="tab" className="admin-poster__mode-tab" aria-selected={mode === 'individual'}
+        tabIndex={mode === 'individual' ? 0 : -1}
+        aria-controls="poster-individual-panel" id="poster-individual-tab" onClick={() => setMode('individual')}>Individual</button>
+      <button type="button" role="tab" className="admin-poster__mode-tab" aria-selected={mode === 'group'}
+        tabIndex={mode === 'group' ? 0 : -1}
+        aria-controls="poster-group-panel" id="poster-group-tab" onClick={() => setMode('group')}>Group</button>
+    </div>
+
+    <div className="admin-poster__tabpanel" id="poster-individual-panel" role="tabpanel" aria-labelledby="poster-individual-tab" hidden={mode !== 'individual'}>
     <div className="admin-poster__grid">
       <div className="admin-poster__fields">
         <h2>CANDIDATE DETAILS</h2>
@@ -260,6 +278,10 @@ export default function AdminPosterGeneratorScreen() {
         </button>
         <p className="admin-poster__hint">The exam title and rank follow your selected track. The Facebook handle and website are included automatically.</p>
       </aside>
+    </div>
+    </div>
+    <div className="admin-poster__tabpanel" id="poster-group-panel" role="tabpanel" aria-labelledby="poster-group-tab" hidden={mode !== 'group'}>
+      <AdminGroupPosterGenerator />
     </div>
   </section>
 }
