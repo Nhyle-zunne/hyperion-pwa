@@ -8,13 +8,13 @@ const group = readFileSync(new URL('../../src/screens/AdminGroupPosterGenerator.
 
 test('Individual and Group live in the same protected admin route and preserve state on tab switches', () => {
   assert.match(parent, /useAdminCheckoutAccess\(online \? userId : undefined\)/)
-  assert.match(parent, /if \(!access\.allowed\)/)
+  assert.match(parent, /if \(!checking && !access\.allowed\)/)
   assert.match(parent, /role="tablist"/)
   assert.match(parent, /ArrowRight/)
   assert.match(parent, /ArrowLeft/)
   assert.match(parent, /Individual/)
   assert.match(parent, /Group/)
-  assert.match(parent, /<AdminGroupPosterGenerator\s*\/>/)
+  assert.match(parent, /<AdminGroupPosterGenerator key=\{groupPosterOwner\} ownerId=\{groupPosterOwner\} \/>/)
   assert.match(parent, /role="tabpanel"[^>]*hidden=/)
 })
 
