@@ -60,7 +60,7 @@ test('standing collar leaves a short natural neck between the chin and its inner
   }
 })
 
-test('preset neck is a shaded fixed shape behind the dress collar, not stretched portrait pixels', () => {
+test('preset neck covers the entire standing-collar opening behind the dress collar', () => {
   const actions = []
   const context = {
     globalCompositeOperation: 'source-over',
@@ -75,8 +75,12 @@ test('preset neck is a shaded fixed shape behind the dress collar, not stretched
   const top = actions.find(action => Array.isArray(action) && action[0] === 'moveTo')[2]
   const curves = actions.filter(action => Array.isArray(action) && action[0] === 'curve')
   const bottom = Math.max(...curves.flatMap(([, , y1, , y2, , y3]) => [y1, y2, y3]))
+  const sides = [actions.find(action => Array.isArray(action) && action[0] === 'moveTo')[1],
+    ...curves.flatMap(([, x1, , x2, , x3]) => [x1, x2, x3])]
   assert.ok(top < 15, 'neck extends up behind the jaw')
   assert.ok(bottom >= 190, 'neck extends well beneath the standing collar')
+  assert.ok(Math.min(...sides) <= 500 && Math.max(...sides) >= 768,
+    'skin fills the outer edges of the wide collar opening, with no background wedges beside the neck')
   const maxMove = 1254 * 0.02
   const scaleY = 1400 / 1268 * 0.44
   const scaleX = 1120 / 1268 * 0.44
