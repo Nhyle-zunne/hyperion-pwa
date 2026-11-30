@@ -6,6 +6,7 @@ export type GroupPosterPasser = {
   trackId: string
   date: string
   photo: HTMLImageElement | null
+  uniform?: HTMLImageElement | null
 }
 
 export type GroupPosterArtwork = { background: HTMLImageElement; emblem: CanvasImageSource }
@@ -113,11 +114,12 @@ function drawHeader(ctx: CanvasRenderingContext2D, emblem: CanvasImageSource, mo
   centeredText(ctx, 'MARITIME OFFICERS', 1200, 973, 112, 1310, '#06182e', 'Arial, sans-serif', '900')
 }
 
-function drawSquarePhoto(ctx: CanvasRenderingContext2D, photo: HTMLImageElement, bounds: GroupPosterCard['photo']) {
+function drawSquarePhoto(ctx: CanvasRenderingContext2D, photo: HTMLImageElement, bounds: GroupPosterCard['photo'], isUniform: boolean) {
   const { naturalWidth, naturalHeight } = photo
-  const side = Math.min(naturalWidth, naturalHeight)
+  // The generated uniform includes the whole torso; frame its face and shoulders like a 2x2 ID photo.
+  const side = Math.min(naturalWidth, naturalHeight, isUniform ? Math.round(naturalWidth * 0.68) : Infinity)
   if (side <= 0) return
-  // Preserve the top of a portrait when trimming a tall crop. Square uploads fit unchanged.
+  // Enlarged heads start near the top even when their uniform image grows taller.
   ctx.drawImage(photo, (naturalWidth - side) / 2, 0, side, side, bounds.x, bounds.y, bounds.width, bounds.height)
 }
 
@@ -171,7 +173,7 @@ function drawCandidateCard(ctx: CanvasRenderingContext2D, passer: GroupPosterPas
   centeredText(ctx, 'CONGRATULATIONS!', center, y + width * 0.116,
     width * 0.092, photo.width - inset, goldGradient(ctx, y + inset, photo.y),
     'Arial Narrow, Arial, sans-serif', 'italic 900', '#422206')
-  if (passer.photo) drawSquarePhoto(ctx, passer.photo, photo)
+  if (passer.photo) drawSquarePhoto(ctx, passer.photo, photo, passer.photo === passer.uniform)
   else centeredText(ctx, 'UPLOAD PHOTO', center, photo.y + photo.height * 0.51, Math.min(36, width * 0.065), photo.width, '#6f7c91')
 
   ctx.strokeStyle = 'rgba(159, 110, 42, .42)'
