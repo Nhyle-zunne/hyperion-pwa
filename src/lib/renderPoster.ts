@@ -138,6 +138,12 @@ function drawPortrait(ctx: CanvasRenderingContext2D, portrait: HTMLImageElement,
     const blend = posterPortraitBlend(headTop, frame.headWidth * portraitScale, top + frame.bottom * portraitScale, yOffset)
     fadeStart = blend.fadeStart
     fadeEnd = blend.fadeEnd
+    if (frame.bodyBounds) {
+      // The full uniform reaches the artwork's closing line. Feather its arms
+      // and shirt out before that lettering instead of placing white fabric behind it.
+      fadeEnd = Math.min(fadeEnd, 965)
+      fadeStart = Math.min(fadeStart, fadeEnd - 135)
+    }
 
     if (blend.extension > 0) {
       const sourceWidth = portrait.naturalWidth

@@ -142,3 +142,39 @@ test('a wider uniform portrait uses a nondegenerate right feather', t => {
   })
   assert.equal(result, layer)
 })
+
+test('uniform sleeves fade out before the closing message at default and lower portrait positions', t => {
+  const gradients = []
+  const context = new Proxy({
+    measureText(text) {
+      const width = text.length * fontSize(this.font) * 0.4
+      return { width, actualBoundingBoxAscent: 50, actualBoundingBoxDescent: 8, actualBoundingBoxRight: width / 2 }
+    },
+    createLinearGradient(x1, y1, x2, y2) {
+      gradients.push({ x1, y1, x2, y2, composite: this.globalCompositeOperation })
+      return { addColorStop() {} }
+    },
+  }, { get: (target, key) => target[key] ?? (() => {}) })
+  const canvas = { width: 0, height: 0, getContext: () => context }
+  const priorDocument = globalThis.document
+  globalThis.document = { createElement: () => ({ ...canvas }) }
+  t.after(() => { globalThis.document = priorDocument })
+
+  for (const yOffsetPercent of [0, 13]) {
+    gradients.length = 0
+    renderPoster(canvas, { background: {}, closingMessage: { naturalWidth: 850, naturalHeight: 145 } }, {
+      track: POSTER_TRACKS[0], name: 'Sample Officer', date: '2026-11-30', school: '', company: '',
+      portrait: { naturalWidth: 1400, naturalHeight: 1500 },
+      portraitFrame: {
+        top: 25, bottom: 1495, headCenter: 700, headWidth: 420,
+        shoulderBounds: { left: -410, right: 413 }, bodyBounds: { left: -560, right: 560 },
+      },
+      scalePercent: 100, xOffsetPercent: 0, yOffsetPercent,
+    })
+    const lowerMask = gradients.find(({ x1, x2, y1, y2, composite }) =>
+      composite === 'destination-in' && x1 === 0 && x2 === 0 && y1 > 500 && y2 > y1)
+    assert.ok(lowerMask, 'the portrait has a lower fade mask')
+    assert.ok(lowerMask.y1 <= 850, 'the fade begins as the sleeves end, preserving the upper uniform')
+    assert.ok(lowerMask.y2 <= 965, 'the uniform is fully transparent before the closing message begins at y=975')
+  }
+})
