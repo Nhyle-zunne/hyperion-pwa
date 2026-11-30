@@ -116,3 +116,17 @@ export function findPortraitFrame({ width, height, data }) {
     headWidth,
   }
 }
+
+export function embeddedPortraitCrop({ width, height }, { left, top, right, bottom }) {
+  const faceWidth = right - left
+  const faceHeight = bottom - top
+  if (faceWidth < 24 || faceHeight < 24 || (faceWidth > width * 0.23 && faceHeight > height * 0.20)) return null
+
+  const x = Math.max(0, Math.floor(left - faceWidth * 0.56))
+  const y = Math.max(0, Math.floor(top - faceHeight * 0.24))
+  return {
+    x, y,
+    width: Math.min(width, Math.ceil(right + faceWidth * 0.56)) - x,
+    height: Math.min(height, Math.ceil(bottom + faceHeight * 0.70)) - y,
+  }
+}

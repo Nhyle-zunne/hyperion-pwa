@@ -88,3 +88,18 @@ test('a wider lower body keeps its original length and does not shrink the upper
   assert.equal(frame.headWidth, 20)
   assert.equal(frame.headCenter, 50)
 })
+
+test('a small embedded face is framed tightly enough to exclude the surrounding poster', async () => {
+  const { embeddedPortraitCrop } = await import('../../src/lib/posterAlpha.mjs')
+  const poster = { width: 1086, height: 1448 }
+  const bounds = { left: 133, top: 288, right: 259, bottom: 438 }
+  const crop = embeddedPortraitCrop(poster, bounds)
+  assert.ok(crop.x >= 48 && crop.x + crop.width <= 348)
+  assert.ok(crop.y <= 268 && crop.y + crop.height <= 560)
+  assert.equal(embeddedPortraitCrop({ width: 300, height: 300 }, {
+    left: 85, top: 28, right: 211, bottom: 178,
+  }), null)
+  assert.deepEqual(embeddedPortraitCrop(poster, { left: 7, top: 10, right: 95, bottom: 120 }), {
+    x: 0, y: 0, width: 145, height: 197,
+  })
+})

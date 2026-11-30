@@ -53,7 +53,7 @@ export async function composeUniformPortrait(
 ) {
   const [uniform, boardPhoto, sourceJaw] = await Promise.all([
     loadUniformImage(UNIFORM_URL),
-    loadUniformImage(getUniformBoardPhoto(trackId)), locatePortraitJaw(cutout),
+    loadUniformImage(getUniformBoardPhoto(trackId)), frame.sourceJaw ?? locatePortraitJaw(cutout),
   ])
   const placement = uniformHeadPlacement(frame)
   const jaw = sourceJaw.map(point => ({
