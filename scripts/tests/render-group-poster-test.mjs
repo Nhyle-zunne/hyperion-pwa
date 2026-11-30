@@ -75,3 +75,29 @@ test('large monthly cohorts use the same export dimensions and render the last c
   assert.ok(calls.text.some(call => call.text === 'CANDIDATE 40'))
   assert.equal(calls.images.length, 42)
 })
+
+test('generated uniforms use a head-and-shoulders 2x2 crop without changing original photos', () => {
+  const { canvas, calls } = stubCanvas()
+  const uniform = { naturalWidth: 1400, naturalHeight: 1500 }
+  const paddedUniform = { naturalWidth: 1400, naturalHeight: 1680 }
+  const original = { naturalWidth: 1400, naturalHeight: 1500 }
+  const photos = [
+    { photo: uniform, uniform },
+    { photo: paddedUniform, uniform: paddedUniform },
+    { photo: original, uniform },
+  ]
+  const passers = photos.map((images, index) => ({
+    ...images, name: `Passer ${index + 1}`, trackId: 'oic_nw', date: '2026-11-25',
+  }))
+  renderGroupPoster(canvas, { background: {}, emblem: {} }, '2026-11', passers)
+
+  for (const photo of [uniform, paddedUniform]) {
+    const [x, y, width, height, , , drawnWidth, drawnHeight] = calls.images.find(call => call.image === photo).args
+    assert.equal(width, 952)
+    assert.equal(height, 952)
+    assert.equal(x, 224)
+    assert.equal(y, 0, 'Keep enlarged heads and their hair inside the crop')
+    assert.equal(drawnWidth, drawnHeight)
+  }
+  assert.deepEqual(calls.images.find(call => call.image === original).args.slice(0, 4), [0, 0, 1400, 1400])
+})
