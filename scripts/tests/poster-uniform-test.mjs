@@ -23,19 +23,31 @@ test('head alignment follows its detected center and resists invalid input', () 
   assert.throws(() => uniformHeadPlacement({ ...frame, headWidth: 0 }), /Invalid head size/)
 })
 
-test('both boards receive exactly the correct number of bars', () => {
-  const bars = []
+test('woven gold bands follow each shoulder board with matching rank counts', () => {
+  const boards = []
   const ctx = {
-    beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, fill() {}, closePath() {}, quadraticCurveTo() {}, save() {}, restore() {}, translate() {}, rotate() {},
-    set strokeStyle(value) { this.currentStyle = value },
-    set lineWidth(value) { this.currentWidth = value },
-    set lineCap(value) { this.currentCap = value },
-    currentStyle: '',
-    stroke() { if (this.currentStyle === '#e9b94f' && this.currentWidth === 8) bars.push(1) },
+    beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, ellipse() {}, fill() {}, stroke() {},
+    closePath() {}, quadraticCurveTo() {}, bezierCurveTo() {}, save() {}, restore() {}, translate() {}, rotate() {},
+    createLinearGradient() { return { addColorStop() {} } },
+    transform(a, b, c, d, x, y) { boards.push({ a, b, c, d, x, y, stripes: [], clipped: false }) },
+    clip() { boards.at(-1).clipped = true },
+    fillRect(x, y, width, height) {
+      if (width > 15 && height > 45) boards.at(-1).stripes.push({ x, y, width, height })
+    },
   }
-  drawUniformInsignia(ctx, 'oic_nw')
-  assert.equal(bars.length, 4)
-  bars.length = 0
-  drawUniformInsignia(ctx, 'master_mariner')
-  assert.equal(bars.length, 8)
+  for (const [track, count] of [['oic_nw', 2], ['chief_mate', 3], ['chief_engineer', 4]]) {
+    boards.length = 0
+    drawUniformInsignia(ctx, track)
+    assert.deepEqual(boards.map(board => board.stripes.length), [count, count])
+    for (const board of boards) {
+      assert.ok(board.clipped, 'Bands and emblems are clipped against the fabric edge')
+      const points = board.stripes.map(({ x, width }) => {
+        const center = x + width / 2
+        return { x: board.x + center * board.a + 26 * board.c, y: board.y + center * board.b + 26 * board.d }
+      })
+      assert.ok(points[0].y > 230 && points[0].y < 245, 'Outer stripe starts on the low sleeve end')
+      assert.ok(points.every((point, i) => !i || point.y < points[i - 1].y), 'Stripes rise toward the collar')
+      assert.ok(points.every(point => board.x < 600 ? point.x < 300 : point.x > 975))
+    }
+  }
 })

@@ -47,12 +47,18 @@ export function posterOffsetFromPercent(percent, dimension) {
   return dimension * percent / 100
 }
 
-export function posterPortraitPlacement(headWidth, zoom = 1, xOffset = 0) {
-  const displayHeadWidth = 236 * zoom
+export function posterPortraitPlacement(headWidth, zoom = 1, xOffset = 0, shoulderBounds) {
+  const rightEdge = 1238
+  const shoulderLeftEdge = 760
+  const maxScale = shoulderBounds ? (rightEdge - shoulderLeftEdge) / (shoulderBounds.right - shoulderBounds.left) : Infinity
+  const scale = Math.min(236 * zoom / headWidth, maxScale)
+  const displayHeadWidth = headWidth * scale
   const halfWidth = displayHeadWidth / 2
-  const headCenter = Math.max(862 + halfWidth, Math.min(1020 + xOffset, 1238 - halfWidth))
+  const minCenter = shoulderBounds ? Math.max(862 + halfWidth, shoulderLeftEdge - shoulderBounds.left * scale) : 862 + halfWidth
+  const maxCenter = shoulderBounds ? rightEdge - shoulderBounds.right * scale : rightEdge - halfWidth
+  const headCenter = Math.max(minCenter, Math.min(1020 + xOffset, maxCenter))
   // The reference hairline is roughly 23% from the top of the artwork.
-  return { headCenter, headTop: 283, scale: displayHeadWidth / headWidth }
+  return { headCenter, headTop: 283, scale }
 }
 
 export function posterPortraitBlend(headTop, headWidth, visibleBottom, yOffset) {
