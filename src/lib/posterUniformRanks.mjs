@@ -75,13 +75,15 @@ export function drawPresetUniformNeck(ctx, tone) {
   ctx.save()
   ctx.globalCompositeOperation = 'destination-over'
   ctx.beginPath()
-  ctx.moveTo(579, -27)
-  ctx.bezierCurveTo(565, 5, 552, 118, 558, 180)
-  ctx.bezierCurveTo(596, 195, 672, 195, 710, 180)
-  ctx.bezierCurveTo(716, 118, 703, 5, 686, -27)
+  ctx.moveTo(522, -42)
+  ctx.bezierCurveTo(495, -14, 490, 60, 498, 108)
+  ctx.bezierCurveTo(504, 157, 513, 191, 525, 210)
+  ctx.bezierCurveTo(588, 226, 683, 226, 743, 210)
+  ctx.bezierCurveTo(755, 191, 764, 157, 770, 108)
+  ctx.bezierCurveTo(778, 60, 773, -14, 746, -42)
   ctx.closePath()
   ctx.clip()
-  const gradient = ctx.createLinearGradient(555, 0, 715, 0)
+  const gradient = ctx.createLinearGradient(495, 0, 775, 0)
   gradient.addColorStop(0, shade(0.76))
   gradient.addColorStop(0.2, shade(0.93))
   gradient.addColorStop(0.52, shade(1.05))
@@ -93,9 +95,9 @@ export function drawPresetUniformNeck(ctx, tone) {
   shadow.addColorStop(0.32, 'rgba(62, 31, 20, 0.05)')
   shadow.addColorStop(1, 'rgba(62, 31, 20, 0)')
   ctx.fillStyle = shadow
-  ctx.fillRect(550, -28, 170, 224)
+  ctx.fillRect(485, -44, 300, 280)
   ctx.fillStyle = gradient
-  ctx.fillRect(550, -28, 170, 224)
+  ctx.fillRect(485, -44, 300, 280)
   ctx.restore()
 }
 
