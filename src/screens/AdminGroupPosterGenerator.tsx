@@ -57,10 +57,12 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
   const saveRevision = useRef(0)
   const pendingPhotos = useRef(new Map<number, GroupPosterPhotoChange>())
   const [artwork, setArtwork] = useState<GroupPosterArtwork | null>(null)
+  const [artworkAttempt, setArtworkAttempt] = useState(0)
+  const [fontLoaded, setFontLoaded] = useState(false)
   const [artworkError, setArtworkError] = useState('')
   const [renderError, setRenderError] = useState('')
   const [photoStatus, setPhotoStatus] = useState<Record<number, string>>({})
-  const [busyPhotos, setBusyPhotos] = useState<number[]>([])
+  const [busyPhotos, setBusyPhotos] = useState<{ id: number; opening: boolean }[]>([])
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const nextIdRef = useRef(2)
   const originalUrls = useRef(new Map<number, string>())
@@ -72,6 +74,12 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
     void loadGroupPosterArtwork()
       .then(image => { if (active) setArtwork(image) })
       .catch(error => { if (active) setArtworkError(error instanceof Error ? error.message : 'Could not load artwork.') })
+    return () => { active = false }
+  }, [artworkAttempt])
+
+  useEffect(() => {
+    let active = true
+    void document.fonts.load('400 135px Allura').then(() => { if (active) setFontLoaded(true) }).catch(() => {})
     return () => { active = false }
   }, [])
 
@@ -143,7 +151,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
       }
     })
     return () => cancelAnimationFrame(frame)
-  }, [artwork, draftReady, month, passers])
+  }, [artwork, draftReady, fontLoaded, month, passers])
 
   function updateDraft(next: typeof editor, photoChange?: GroupPosterPhotoChange, persist = true) {
     editorRef.current = next
@@ -214,7 +222,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
       setOpenPasserId(nextId)
       requestAnimationFrame(() => document.getElementById(`group-passer-toggle-${nextId}`)?.focus())
     }
-    setBusyPhotos(items => items.filter(item => item !== id))
+    setBusyPhotos(items => items.filter(item => item.id !== id))
     setPhotoStatus(status => {
       const next = { ...status }
       delete next[id]
@@ -234,7 +242,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
     const isCurrent = () => photoRequests.current.get(id) === request
     const getPasser = () => editorRef.current.passers.find(passer => passer.id === id)!
     const report = (message: string) => setPhotoStatus(status => ({ ...status, [id]: message }))
-    setBusyPhotos(items => items.includes(id) ? items : [...items, id])
+    setBusyPhotos(items => [...items.filter(item => item.id !== id), { id, opening: Boolean(newFile) }])
     report(newFile ? 'Opening portrait…' : file ? 'Preparing the rank uniform…' : 'Updating the uniform portrait…')
     try {
       if (newFile) {
@@ -249,11 +257,15 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
         if (previous) URL.revokeObjectURL(previous)
         // Show and save the selected source before loading the model or fitting clothing.
         report('Photo selected. Preparing the rank uniform…')
+        setBusyPhotos(items => items.map(item => item.id === id ? { id, opening: false } : item))
         file = newFile
       }
 
       let cutout = getPasser().cutout
       if (file) {
+        // Paint the original photo and progress before starting synchronous inference.
+        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+        if (!isCurrent()) return
         const { blob, frame } = await removePortraitBackground(file)
         if (!isCurrent()) return
         const image = await decodePhoto(blob)
@@ -297,7 +309,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
     } finally {
       if (isCurrent()) {
         photoRequests.current.delete(id)
-        setBusyPhotos(items => items.filter(item => item !== id))
+        setBusyPhotos(items => items.filter(item => item.id !== id))
       }
     }
   }
@@ -325,7 +337,20 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
     passer.name.trim() && passer.photo && dateMatchesGroupPosterMonth(passer.date, month))
   const cutoutsReady = passers.every(passer =>
     passer.useOriginal || !passer.uniform || headAdjustmentsAreRendered(passer))
-  const canDownload = Boolean(artwork && allComplete && cutoutsReady && busyPhotos.length === 0 && !renderError)
+  const processingBlocksDownload = busyPhotos.some(job =>
+    job.opening || !passers.find(passer => passer.id === job.id)?.useOriginal)
+  const canDownload = Boolean(artwork && allComplete && cutoutsReady && !processingBlocksDownload && !renderError)
+
+  function exportPoster() {
+    const canvas = canvasRef.current
+    if (!artwork || !canvas || !canDownload) return
+    try {
+      renderGroupPoster(canvas, artwork, month, passers)
+      downloadPoster(canvas, `${month}-Proud-Passers`)
+    } catch (error) {
+      setRenderError(error instanceof Error ? error.message : 'Unable to draw the group poster.')
+    }
+  }
 
   if (!draftReady) return <p role="status">Loading group draft…</p>
 
@@ -390,9 +415,9 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
               {passer.photoName && <small className="admin-poster__hint">Selected photo: {passer.photoName}</small>}
             </div>
           </div>
-          {passer.uniform && <label className="admin-poster__checkbox"><input type="checkbox" checked={Boolean(passer.useOriginal)}
+          {passer.original && <label className="admin-poster__checkbox"><input type="checkbox" checked={Boolean(passer.useOriginal)}
             onChange={event => updatePasser(passer.id, { useOriginal: event.target.checked,
-              photo: event.target.checked ? passer.original : passer.uniform })} />Use original photo (without uniform)</label>}
+              photo: event.target.checked ? passer.original : passer.uniform ?? passer.original })} />Use original photo (without uniform)</label>}
           {passer.uniform && !passer.useOriginal && <>
             <div className="admin-poster__sliders">
               <label htmlFor={`group-passer-head-size-${passer.id}`}>Head size <output aria-hidden="true">{passer.headSizePercent ?? 100}%</output></label>
@@ -416,12 +441,17 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
       <div className="admin-poster__preview-heading"><h2>GROUP POSTER PREVIEW</h2><span>2400 × 3600 PNG · 2:3</span></div>
       <canvas ref={canvasRef} width={GROUP_POSTER_WIDTH} height={GROUP_POSTER_HEIGHT}
         className="admin-poster__group-canvas" role="img" aria-label={`Monthly passer poster preview with ${passers.length} people`} />
+      {!artwork && !artworkError && <p className="admin-poster__hint" role="status">Loading group poster artwork…</p>}
       {(artworkError || renderError) && <p role="alert" className="admin-poster__error">{artworkError || renderError}</p>}
+      {artworkError && <button className="btn btn-outline" type="button" onClick={() => {
+        setArtworkError('')
+        setArtworkAttempt(attempt => attempt + 1)
+      }}>Retry loading artwork</button>}
       {passers.length > 32 && <p className="admin-poster__hint" role="status">
         This month has {passers.length} passers. Everyone is included, but names and portraits appear smaller in Facebook's feed. Viewers can open the full image to zoom in.
       </p>}
       <button type="button" className="btn btn-primary admin-poster__download" disabled={!canDownload}
-        onClick={() => { if (canvasRef.current) downloadPoster(canvasRef.current, `${month}-Proud-Passers`) }}>
+        onClick={exportPoster}>
         DOWNLOAD GROUP POSTER PNG
       </button>
       {!allComplete && !artworkError && <p className="admin-poster__hint" role="status">
