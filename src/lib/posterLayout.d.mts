@@ -30,5 +30,5 @@ export const POSTER_TEXT_LAYOUT: Readonly<{
 export function posterPortraitBlend(headTop: number, headWidth: number, visibleBottom: number, yOffset: number):
   { torsoStart: number; extension: number; fadeStart: number; fadeEnd: number }
 
-export function posterPortraitPlacement(headWidth: number, zoom?: number, xOffset?: number):
+export function posterPortraitPlacement(headWidth: number, zoom?: number, xOffset?: number, shoulderBounds?: { left: number; right: number }):
   { headCenter: number; headTop: number; scale: number }

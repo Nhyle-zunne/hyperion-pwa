@@ -128,7 +128,7 @@ function drawPortrait(ctx: CanvasRenderingContext2D, portrait: HTMLImageElement,
   let shoulderBottom = 0
   let leftFeatherStart = 700
   if (frame) {
-    const placement = posterPortraitPlacement(frame.headWidth, scale, xOffset)
+    const placement = posterPortraitPlacement(frame.headWidth, scale, xOffset, frame.shoulderBounds)
     const portraitScale = placement.scale
     const left = placement.headCenter - frame.headCenter * portraitScale
     const headTop = placement.headTop + yOffset

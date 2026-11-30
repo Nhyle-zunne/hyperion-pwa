@@ -1,10 +1,11 @@
 import type { PortraitFrame } from './posterAlpha.mjs'
-import { drawUniformInsignia, uniformHeadPlacement } from './posterUniformRanks.mjs'
+import { drawUniformInsignia, UNIFORM_BOARD_BOUNDS, uniformHeadPlacement } from './posterUniformRanks.mjs'
 
 const UNIFORM_URL = '/posters/maritime-officer-uniform.webp'
 const CANVAS_WIDTH = 1400
 const CANVAS_HEIGHT = 1500
 const UNIFORM_TOP = 320
+const UNIFORM_WIDTH = 1120
 
 let uniformPromise: Promise<HTMLImageElement> | null = null
 
@@ -66,9 +67,11 @@ export async function composeUniformPortrait(cutout: HTMLImageElement, frame: Po
   if (!ctx) throw new Error('Canvas is unavailable for portrait processing.')
 
   const ratio = CANVAS_WIDTH / uniform.naturalWidth
+  const widthRatio = UNIFORM_WIDTH / uniform.naturalWidth
+  const uniformLeft = (CANVAS_WIDTH - UNIFORM_WIDTH) / 2
   ctx.save()
-  ctx.translate(0, UNIFORM_TOP)
-  ctx.scale(ratio, ratio)
+  ctx.translate(uniformLeft, UNIFORM_TOP)
+  ctx.scale(widthRatio, ratio)
   ctx.drawImage(uniform, 0, 0)
   drawUniformInsignia(ctx, trackId)
   ctx.restore()
@@ -76,6 +79,12 @@ export async function composeUniformPortrait(cutout: HTMLImageElement, frame: Po
 
   return {
     blob: await canvasBlob(canvas),
-    frame: { top: 25, bottom: CANVAS_HEIGHT - 5, headCenter: 700, headWidth: 420 } satisfies PortraitFrame,
+    frame: {
+      top: 25, bottom: CANVAS_HEIGHT - 5, headCenter: 700, headWidth: 420,
+      shoulderBounds: {
+        left: uniformLeft + UNIFORM_BOARD_BOUNDS.left * widthRatio - CANVAS_WIDTH / 2,
+        right: uniformLeft + UNIFORM_BOARD_BOUNDS.right * widthRatio - CANVAS_WIDTH / 2,
+      },
+    } satisfies PortraitFrame,
   }
 }

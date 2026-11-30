@@ -86,3 +86,15 @@ test('manual zoom and horizontal offsets keep the face inside the poster', () =>
     assert.ok(placement.headCenter + placement.scale * 125 <= 1238)
   }
 })
+
+test('generated uniform boards fit inside the opaque portrait area at every zoom', () => {
+  const offsets = { left: -410, right: 413 }
+  for (const zoom of [0.7, 1, 1.4]) {
+    for (const xOffset of [-205, 0, 205]) {
+      const placement = posterPortraitPlacement(420, zoom, xOffset, offsets)
+      assert.ok(placement.headCenter + offsets.left * placement.scale >= 760 - 1e-6)
+      assert.ok(placement.headCenter + offsets.right * placement.scale <= 1238 + 1e-6)
+      if (zoom === 1) assert.ok(placement.scale * 420 >= 230, 'default face remains close to its previous size')
+    }
+  }
+})
