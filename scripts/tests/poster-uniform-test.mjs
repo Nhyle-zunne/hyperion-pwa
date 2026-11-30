@@ -150,3 +150,25 @@ test('head crop keeps both earlobes and still trims below the chin', () => {
   assert.equal(contains(480,508), false, 'the source shirt at the jawline stays outside')
   assert.equal(contains(920,508), false)
 })
+
+test('cutout intensity widens earlobe coverage or trims closer while keeping the chin fixed', () => {
+  const left = [
+    [510,318],[510,345],[517,365],[525,388],[537,411],[558,444],
+    [581,478],[607,504],[638,525],[670,541],
+  ]
+  const jaw = [...left, [700,548], ...left.slice().reverse().map(([x,y]) => [1400-x,y])]
+    .map(([x,y]) => ({ x, y }))
+  const loose = uniformHeadCrop(jaw, 700, 0)
+  const standard = uniformHeadCrop(jaw, 700, 50)
+  const tight = uniformHeadCrop(jaw, 700, 100)
+  assert.deepEqual(standard, uniformHeadCrop(jaw, 700))
+  assert.deepEqual(standard, uniformHeadCrop(jaw, 700, NaN))
+  assert.deepEqual(loose, uniformHeadCrop(jaw, 700, -10))
+  assert.deepEqual(tight, uniformHeadCrop(jaw, 700, 110))
+  assert.ok(loose[6].x < standard[6].x && standard[6].x < tight[6].x)
+  assert.ok(loose[16].x > standard[16].x && standard[16].x > tight[16].x)
+  for (const outline of [loose, standard, tight]) {
+    assert.deepEqual(outline[11], jaw[10])
+    assert.ok(outline.every(point => point.y <= jaw[10].y), 'the source neck stays outside the crop')
+  }
+})
