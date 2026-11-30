@@ -49,10 +49,13 @@ test('rank uniform editor exposes separate head positioning from ordinary whole-
   assert.match(editor, /Move head horizontally/)
   assert.match(editor, /Move head vertically/)
   assert.match(editor, /RESET HEAD POSITION/)
-  assert.match(editor, /min=\{uniformActive \? -4 : -16\}/)
-  assert.match(editor, /max=\{uniformActive \? 4 : 16\}/)
-  assert.match(editor, /max=\{uniformActive \? 3 : 13\}/)
+  assert.match(editor, /HEAD_MOVE_LIMITS = \{ x: 2, y: 2, yMax: 1 \}/, 'the downward head adjustment stays above the collar seam')
+  assert.match(editor, /min=\{uniformActive \? -2 : -16\}/)
+  assert.match(editor, /max=\{uniformActive \? 2 : 16\}/)
+  assert.match(editor, /max=\{uniformActive \? 1 : 13\}/)
   assert.match(editor, /uniformActive \? HEAD_MOVE_LIMITS : PHOTO_MOVE_LIMITS/)
+  const gesture = readFileSync(new URL('../../src/hooks/usePosterPortraitGestures.ts', import.meta.url), 'utf8')
+  assert.match(gesture, /moveLimits\.yMax \?\? moveLimits\.y/, 'dragging obeys the same asymmetric limit as the slider')
 })
 
 test('poster page escapes the narrow desktop screen cap and uses a responsive percentage layout', () => {
