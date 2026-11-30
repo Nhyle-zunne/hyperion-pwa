@@ -15,6 +15,7 @@ export type PosterContent = {
   portrait: HTMLImageElement | null
   portraitFrame?: PortraitFrame
   uniformHead?: HTMLImageElement | null
+  uniformNeck?: HTMLImageElement | null
   scalePercent: number
   xOffsetPercent: number
   yOffsetPercent: number
@@ -155,6 +156,20 @@ function drawPortrait(ctx: CanvasRenderingContext2D, portrait: HTMLImageElement,
       fadeStart = Math.min(fadeStart, fadeEnd - 135)
     }
 
+    const drawAdjustedHeadLayer = (image: HTMLImageElement) => {
+      const headScale = portraitScale * scale
+      const headOriginY = frame.uniformChinY === undefined
+        ? headTop + yOffset - frame.top * headScale
+        : top + frame.uniformChinY * (portraitScale - headScale) + yOffset
+      layerCtx.drawImage(image,
+        placement.headCenter + xOffset - frame.headCenter * headScale,
+        headOriginY, image.naturalWidth * headScale, image.naturalHeight * headScale)
+    }
+
+    // Keep moving neck skin BEHIND the stationary shirt. Pre-masking the neck
+    // would cease to match the collar whenever the head sliders change.
+    if (fixedUniform && data.uniformNeck) drawAdjustedHeadLayer(data.uniformNeck)
+
     if (blend.extension > 0) {
       const sourceWidth = portrait.naturalWidth
       const sourceTorso = (blend.torsoStart - top) / portraitScale
@@ -176,14 +191,7 @@ function drawPortrait(ctx: CanvasRenderingContext2D, portrait: HTMLImageElement,
       layerCtx.drawImage(portrait, left, top, width, portrait.naturalHeight * portraitScale)
     }
     if (fixedUniform && data.uniformHead) {
-      const headScale = portraitScale * scale
-      const headOriginY = frame.uniformChinY === undefined
-        ? headTop + yOffset - frame.top * headScale
-        : top + frame.uniformChinY * (portraitScale - headScale) + yOffset
-      layerCtx.drawImage(data.uniformHead,
-        placement.headCenter + xOffset - frame.headCenter * headScale,
-        headOriginY,
-        data.uniformHead.naturalWidth * headScale, data.uniformHead.naturalHeight * headScale)
+      drawAdjustedHeadLayer(data.uniformHead)
     }
   } else {
     const width = Math.min(506 * scale, 435 * Math.max(1, scale))
