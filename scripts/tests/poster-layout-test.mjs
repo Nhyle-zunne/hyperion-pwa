@@ -127,3 +127,28 @@ test('uniform portrait fits both arms inside the visible poster width', () => {
     }
   }
 })
+
+test('default rank uniform clears the examination heading without cropping either shoulder', () => {
+  const board = { left: -413, right: 413 }
+  const body = { left: -560, right: 560 }
+  const placement = posterPortraitPlacement(420, 1, 0, board, body)
+  const boardLeft = placement.headCenter + board.left * placement.scale
+  const boardRight = placement.headCenter + board.right * placement.scale
+  const bodyRight = placement.headCenter + body.right * placement.scale
+
+  assert.ok(boardLeft >= 812, 'left epaulet should not touch the examination title')
+  assert.ok(boardRight <= 1238, 'right epaulet stays inside the poster')
+  assert.ok(bodyRight <= 1246, 'the right sleeve remains inside the feathered portrait area')
+  assert.ok(placement.headCenter >= 988, 'torso is positioned a little farther right')
+})
+
+test('off-center rank collars still keep the full left shoulder out of text', () => {
+  for (const shift of [-140, -110, -80, 0, 80, 110, 140]) {
+    const board = { left: -413 + shift, right: 413 + shift }
+    const body = { left: -560 + shift, right: 560 + shift }
+    const { headCenter, scale } = posterPortraitPlacement(420, 1, 0, board, body)
+    assert.ok(headCenter + board.left * scale >= 812 - 1e-6, `left board clips title at collar shift ${shift}`)
+    assert.ok(headCenter + board.right * scale <= 1238 + 1e-6, `right board clips poster at collar shift ${shift}`)
+    assert.ok(headCenter + body.right * scale <= 1246 + 1e-6, `right sleeve clips poster at collar shift ${shift}`)
+  }
+})

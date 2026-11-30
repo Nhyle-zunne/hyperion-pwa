@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { getUniformBoardPhoto, uniformHeadPlacement, drawUniformInsignia, drawUniformNeck, uniformCollarPlacement } from '../../src/lib/posterUniformRanks.mjs'
+import { readFileSync } from 'node:fs'
+import { getUniformBoardPhoto, uniformHeadPlacement, drawUniformInsignia, drawUniformNeck, drawUniformNeckFront, clearUniformNeckInset, uniformCollarPlacement } from '../../src/lib/posterUniformRanks.mjs'
 
 test('every licensure track selects the correct uploaded shoulder board photo', () => {
   for (const [track, photo] of Object.entries({
@@ -59,7 +60,7 @@ test('standing collar leaves a short natural neck between the chin and its inner
   }
 })
 
-test('neck uses the original portrait under the chin and stays within the collar opening', () => {
+test('neck backing uses the original portrait under the jaw and reaches the collar opening', () => {
   const actions = []
   const context = {
     save() { actions.push('save') }, restore() { actions.push('restore') },
@@ -76,11 +77,60 @@ test('neck uses the original portrait under the chin and stays within the collar
   const curves = actions.filter(action => Array.isArray(action) && action[0] === 'curve')
   const samples = actions.filter(action => Array.isArray(action) && action[0] === 'drawImage')
   assert.ok(move[2] < chin.y, 'skin begins behind the jaw')
+  assert.ok(move[1] <= chin.x - 75, 'neck backing reaches the corners of the jaw without blue gaps')
   assert.ok(curves.some(action => action.some(value => typeof value === 'number' && value > chin.y + 20)), 'neck extends into the inner collar')
   assert.equal(samples.length, 2, 'uses jaw skin as a fallback if the source was cropped before the neck')
   assert.equal(samples[0].length, 10, 'jaw skin is sampled with source and destination rectangles')
-  assert.ok(samples[0][9] > 45, 'fallback skin reaches down inside the dress collar')
+  assert.ok(samples[0][9] >= 45, 'fallback skin reaches down inside the dress collar')
   assert.deepEqual(samples[1], ['drawImage', portrait, 150, 15, 650, 910])
   assert.ok(actions.indexOf('clip') < actions.findIndex(action => Array.isArray(action) && action[0] === 'drawImage'))
   assert.equal(actions.at(-1), 'restore')
+})
+
+test('the front neck is clipped to a narrow central opening, away from collar insignia', () => {
+  const points = []
+  const context = {
+    save() {}, restore() {}, beginPath() {}, closePath() {}, clip() { points.push(['clip']) },
+    moveTo(x, y) { points.push(['move', x, y]) },
+    bezierCurveTo(...args) { points.push(['curve', ...args]) },
+    drawImage(image, ...args) { points.push(['image', image, ...args]) },
+  }
+  const jaw = Array.from({ length: 21 }, (_, i) => ({ x: 700 + 12 * (i - 10), y: 430 + 65 * Math.sin(Math.PI * i / 20) }))
+  const chin = jaw[10]
+  const neck = { naturalWidth: 1400, naturalHeight: 1500 }
+  drawUniformNeckFront(context, neck, jaw)
+  const move = points.find(point => point[0] === 'move')
+  const curves = points.filter(point => point[0] === 'curve')
+  const image = points.findIndex(point => point[0] === 'image')
+  assert.ok(move[2] < chin.y && move[1] <= chin.x - 95, 'the neck overlaps the full lower jaw')
+  assert.ok(curves.some(point => point[6] > chin.y + 20), 'the skin covers the shallow neckline gap')
+  assert.ok(curves.every(point => point[6] <= chin.y + 36), 'foreground skin never reaches the gold button')
+  assert.ok(curves.filter(point => point[6] >= chin.y + 20).every(point => Math.abs(point[5] - chin.x) < 28), 'skin tapers before the gold collar anchors')
+  assert.ok(points.findIndex(point => point[0] === 'clip') < image, 'the front skin is masked before compositing')
+  assert.deepEqual(points[image], ['image', neck, 0, 0])
+})
+
+test('uniform placeholder is removed only in the interior of the standing collar', () => {
+  const actions = []
+  const context = {
+    globalCompositeOperation: 'source-over',
+    save() { actions.push(['save']) }, restore() { actions.push(['restore']) },
+    beginPath() {}, closePath() {},
+    moveTo(x, y) { actions.push(['move', x, y]) },
+    bezierCurveTo(...args) { actions.push(['curve', ...args]) },
+    fill() { actions.push(['fill', this.globalCompositeOperation]) },
+  }
+  clearUniformNeckInset(context)
+  const start = actions.find(action => action[0] === 'move')
+  const strokes = actions.filter(action => action[0] === 'curve')
+  assert.ok(start[1] >= 500 && start[1] <= 570 && start[2] <= 0, 'clearing starts inside the collar neck placeholder')
+  assert.ok(strokes.every(action => action[6] < 115), 'no white collar insignia or fastening is erased')
+  assert.ok(actions.some(action => action[0] === 'fill' && action[1] === 'destination-out'))
+  assert.equal(actions.at(-1)[0], 'restore')
+})
+
+test('front neck is baked into the fixed uniform, not the movable face image', () => {
+  const source = readFileSync(new URL('../../src/lib/posterUniform.ts', import.meta.url), 'utf8')
+  assert.match(source, /drawUniformNeckFront\(shirtCtx, neckLayer, jaw\)/)
+  assert.doesNotMatch(source, /drawUniformNeckFront\(headCtx, neckLayer, jaw\)/)
 })

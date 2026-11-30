@@ -1,6 +1,6 @@
 import type { PortraitFrame } from './posterAlpha.mjs'
 import { locatePortraitJaw } from './posterPortrait'
-import { drawUniformInsignia, drawUniformNeck, getUniformBoardPhoto, UNIFORM_BOARD_BOUNDS, uniformCollarPlacement, uniformHeadPlacement } from './posterUniformRanks.mjs'
+import { clearUniformNeckInset, drawUniformInsignia, drawUniformNeck, drawUniformNeckFront, getUniformBoardPhoto, UNIFORM_BOARD_BOUNDS, uniformCollarPlacement, uniformHeadPlacement } from './posterUniformRanks.mjs'
 
 const UNIFORM_URL = '/posters/maritime-officer-dress-uniform.webp'
 const CANVAS_WIDTH = 1400
@@ -82,10 +82,13 @@ export async function composeUniformPortrait(cutout: HTMLImageElement, frame: Po
   shirt.height = CANVAS_HEIGHT
   const shirtCtx = shirt.getContext('2d')
   if (!shirtCtx) throw new Error('Canvas is unavailable for uniform processing.')
+  shirtCtx.save()
   shirtCtx.translate(collar.left, collar.top)
   shirtCtx.scale(widthRatio, ratio)
   shirtCtx.drawImage(uniform, 0, 0)
+  clearUniformNeckInset(shirtCtx)
   drawUniformInsignia(shirtCtx, boardPhoto)
+  shirtCtx.restore()
 
   const neckLayer = document.createElement('canvas')
   neckLayer.width = CANVAS_WIDTH
@@ -93,6 +96,9 @@ export async function composeUniformPortrait(cutout: HTMLImageElement, frame: Po
   const neckCtx = neckLayer.getContext('2d')
   if (!neckCtx) throw new Error('Canvas is unavailable for neck processing.')
   drawUniformNeck(neckCtx, cutout, placement, jaw)
+  // Front skin belongs to the stationary collar, not the movable face image.
+  // Head slider adjustments must never drag this overlap across gold anchors.
+  drawUniformNeckFront(shirtCtx, neckLayer, jaw)
 
   const headLayer = document.createElement('canvas')
   headLayer.width = CANVAS_WIDTH
@@ -101,10 +107,9 @@ export async function composeUniformPortrait(cutout: HTMLImageElement, frame: Po
   if (!headCtx) throw new Error('Canvas is unavailable for portrait processing.')
   drawHead(headCtx, cutout, placement, jaw)
 
-  // The neck stays beneath the opaque white collar even after an admin moves
-  // or scales the face; Individual renders the same layer order on every frame.
   ctx.drawImage(neckLayer, 0, 0)
   ctx.drawImage(shirt, 0, 0)
+  // The face remains independent; the collar skin cannot move over insignia.
   ctx.drawImage(headLayer, 0, 0)
 
   return {

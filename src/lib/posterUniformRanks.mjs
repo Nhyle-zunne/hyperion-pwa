@@ -42,12 +42,27 @@ const shoulderBoards = [
 ]
 export const UNIFORM_BOARD_BOUNDS = Object.freeze({ left: 167, right: 1101 })
 
-/** Retain the candidate's real neck below the jaw, masked behind the upright collar. */
+/** Clear the gray mannequin insert inside the tunic's neckline (source pixels). */
+export function clearUniformNeckInset(ctx) {
+  ctx.save()
+  ctx.globalCompositeOperation = 'destination-out'
+  ctx.beginPath()
+  ctx.moveTo(550, -5)
+  ctx.bezierCurveTo(502, -5, 479, 43, 516, 77)
+  ctx.bezierCurveTo(546, 99, 584, 106, 634, 108)
+  ctx.bezierCurveTo(683, 106, 724, 99, 752, 77)
+  ctx.bezierCurveTo(789, 43, 767, -5, 718, -5)
+  ctx.closePath()
+  ctx.fill()
+  ctx.restore()
+}
+
+/** Retain a wide natural neck behind the upright collar to cover any gaps. */
 export function drawUniformNeck(ctx, cutout, placement, jaw) {
   const chin = jaw[10]
-  const halfWidth = Math.max(48, Math.min(86, Math.abs(jaw[13].x - jaw[7].x) * 0.56))
-  const topHalfWidth = halfWidth * 0.68
-  const top = chin.y - 23
+  const halfWidth = Math.max(95, Math.min(125, Math.abs(jaw[13].x - jaw[7].x) * 1.05))
+  const topHalfWidth = halfWidth * 1.06
+  const top = chin.y - 30
   const bottom = chin.y + 53
   ctx.save()
   ctx.beginPath()
@@ -71,6 +86,23 @@ export function drawUniformNeck(ctx, cutout, placement, jaw) {
   // Where the photo already includes a natural neck it replaces the fallback.
   ctx.drawImage(cutout, placement.left, placement.top,
     cutout.naturalWidth * placement.scale, cutout.naturalHeight * placement.scale)
+  ctx.restore()
+}
+
+/** Bring only the central neckline over the collar; protect the gold anchors. */
+export function drawUniformNeckFront(ctx, neckLayer, jaw) {
+  const chin = jaw[10]
+  const width = Math.max(122, Math.min(155, Math.abs(jaw[13].x - jaw[7].x) * 1.4))
+  ctx.save()
+  ctx.beginPath()
+  ctx.moveTo(chin.x - width, chin.y - 27)
+  ctx.bezierCurveTo(chin.x - width + 5, chin.y - 4, chin.x - 90, chin.y + 1, chin.x - 42, chin.y + 12)
+  ctx.bezierCurveTo(chin.x - 28, chin.y + 24, chin.x - 10, chin.y + 29, chin.x, chin.y + 34)
+  ctx.bezierCurveTo(chin.x + 10, chin.y + 29, chin.x + 28, chin.y + 24, chin.x + 42, chin.y + 12)
+  ctx.bezierCurveTo(chin.x + 90, chin.y + 1, chin.x + width - 5, chin.y - 4, chin.x + width, chin.y - 27)
+  ctx.closePath()
+  ctx.clip()
+  ctx.drawImage(neckLayer, 0, 0)
   ctx.restore()
 }
 
