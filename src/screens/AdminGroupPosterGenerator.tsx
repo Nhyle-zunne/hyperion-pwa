@@ -6,7 +6,7 @@ import type { PortraitFrame } from '../lib/posterAlpha.mjs'
 import { removePortraitBackground } from '../lib/posterPortrait'
 import { composeUniformPortrait } from '../lib/posterUniform'
 import { POSTER_TRACKS } from '../lib/posterTracks.mjs'
-import { loadGroupPosterArtwork, renderGroupPoster, type GroupPosterPasser } from '../lib/renderGroupPoster'
+import { loadGroupPosterArtwork, renderGroupPoster, type GroupPosterArtwork, type GroupPosterPasser } from '../lib/renderGroupPoster'
 
 type Cutout = { image: HTMLImageElement; frame: PortraitFrame }
 type EditablePasser = GroupPosterPasser & {
@@ -47,7 +47,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
   const mountedRef = useRef(false)
   const saveRevision = useRef(0)
   const pendingPhotos = useRef(new Map<number, GroupPosterPhotoChange>())
-  const [artwork, setArtwork] = useState<HTMLImageElement | null>(null)
+  const [artwork, setArtwork] = useState<GroupPosterArtwork | null>(null)
   const [artworkError, setArtworkError] = useState('')
   const [renderError, setRenderError] = useState('')
   const [photoStatus, setPhotoStatus] = useState<Record<number, string>>({})
@@ -297,7 +297,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
       <h2>MONTHLY GROUP DETAILS</h2>
       <label htmlFor="group-poster-month">Licensure examination month</label>
       <input id="group-poster-month" type="month" value={month} onChange={event => updateDraft({ ...editorRef.current, month: event.target.value })} />
-      <p className="admin-poster__hint">Add a name, track, date and portrait for each passer. The selected track sets their uniform and shoulder boards.</p>
+      <p className="admin-poster__hint">Add a name, track, date and square portrait for each passer. The selected track sets their uniform and shoulder boards.</p>
 
       {draftError ? <p className="admin-poster__error" role="alert">{draftError}</p>
         : <p className="admin-poster__hint" role="status">{draftStatus || 'Group drafts are saved on this device.'}</p>}
@@ -360,7 +360,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
     </div>
 
     <aside className="admin-poster__preview admin-poster__group-preview">
-      <div className="admin-poster__preview-heading"><h2>GROUP POSTER PREVIEW</h2><span>2400 × 3000 PNG · Facebook 4:5</span></div>
+      <div className="admin-poster__preview-heading"><h2>GROUP POSTER PREVIEW</h2><span>2400 × 3600 PNG · 2:3</span></div>
       <canvas ref={canvasRef} width={GROUP_POSTER_WIDTH} height={GROUP_POSTER_HEIGHT}
         className="admin-poster__group-canvas" role="img" aria-label={`Monthly passer poster preview with ${passers.length} people`} />
       {(artworkError || renderError) && <p role="alert" className="admin-poster__error">{artworkError || renderError}</p>}

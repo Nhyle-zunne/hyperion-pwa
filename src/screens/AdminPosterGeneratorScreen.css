@@ -1,3 +1,11 @@
+@font-face {
+  font-family: 'Allura';
+  src: url('/posters/allura-latin.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
 .admin-poster { width: 100%; max-width: 1480px; margin: 0 auto; padding: clamp(12px, 1.8vw, 24px); box-sizing: border-box; }
 .admin-poster__heading { margin: clamp(18px, 2vw, 28px) 0; }
 .admin-poster__heading p { max-width: 72ch; }
@@ -55,6 +63,6 @@
 .admin-poster__passer-fields label { display: block; color: var(--text); font-weight: 700; font-size: .85rem; margin: 12px 0 6px; }
 .admin-poster__passer-thumbnail { display: block; max-width: 98px; max-height: 122px; object-fit: contain; margin: 12px 0 0; border: 1px solid var(--border); background: #fff; }
 .admin-poster__add-passer { width: 100%; min-height: 44px; border-radius: 0; }
-.admin-poster__group-canvas { display: block; width: 100%; max-width: 100%; aspect-ratio: 4 / 5; height: auto; border: 1px solid var(--border); background: #061c3a; box-sizing: border-box; }
+.admin-poster__group-canvas { display: block; width: 100%; max-width: 100%; aspect-ratio: 2 / 3; height: auto; border: 1px solid var(--border); background: #061c3a; box-sizing: border-box; }
 @media (max-width: 950px) { .admin-poster__group-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; } .admin-poster__group-preview { order: -1; } }
 @media (max-width: 520px) { .admin-poster__mode-tabs { gap: 0; } .admin-poster__mode-tab { flex: 1; min-width: 0; } .admin-poster__passer-fields { grid-template-columns: minmax(0, 1fr); } .admin-poster__passer-actions { width: 100%; } .admin-poster__passer-actions button { flex: 1; } }

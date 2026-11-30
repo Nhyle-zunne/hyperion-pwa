@@ -47,6 +47,8 @@ assert.ok(serviceWorker.includes('pwa-512x512.png'), 'Generated service worker p
 const requiredOfflineAssets = [
   'index.html',
   'manifest.webmanifest',
+  'posters/group-maritime-background.webp',
+  'posters/allura-latin.woff2',
   'install/ios/step-1.jpeg',
   'install/ios/step-6.jpeg'
 ];

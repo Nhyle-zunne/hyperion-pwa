@@ -2,10 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { GROUP_POSTER_WIDTH, GROUP_POSTER_HEIGHT, layoutGroupPoster, formatGroupPosterMonth, formatGroupPasserDate, dateMatchesGroupPosterMonth } from '../../src/lib/groupPosterLayout.mjs'
 
-test('monthly poster uses the same Facebook-friendly dimensions for every group size', () => {
+test('monthly poster uses the same reference proportions for every group size', () => {
   assert.equal(GROUP_POSTER_WIDTH, 2400)
-  assert.equal(GROUP_POSTER_HEIGHT, 3000)
-  for (const count of [1, 3, 11, 20, 40, 80]) {
+  assert.equal(GROUP_POSTER_HEIGHT, 3600)
+  for (const count of [1, 2, 3, 4, 8, 11, 20, 40, 80]) {
     const layout = layoutGroupPoster(count)
     assert.equal(layout.cards.length, count)
     assert.equal(layout.rows, Math.ceil(count / layout.columns))
@@ -13,6 +13,11 @@ test('monthly poster uses the same Facebook-friendly dimensions for every group 
     for (const card of layout.cards) {
       assert.equal(card.width, layout.cardWidth)
       assert.equal(card.height, layout.cardHeight)
+      assert.equal(card.photo.width, card.photo.height)
+      assert.equal(card.photo.width, layout.cards[0].photo.width)
+      assert.ok(card.photo.x > card.x && card.photo.y > card.y)
+      assert.ok(card.photo.x + card.photo.width < card.x + card.width)
+      assert.ok(card.photo.y + card.photo.height < card.y + card.height)
       assert.ok(card.x >= 0 && card.y >= 0)
       assert.ok(card.x + card.width <= GROUP_POSTER_WIDTH)
       assert.ok(card.y + card.height <= GROUP_POSTER_HEIGHT)
@@ -31,6 +36,10 @@ test('eleven passers arrange in four, four and three equal cards, centered on th
   const leftMargin = finalRow[0].x
   const rightMargin = GROUP_POSTER_WIDTH - finalRow[2].x - finalRow[2].width
   assert.ok(Math.abs(leftMargin - rightMargin) < 1)
+})
+
+test('eight passers keep four equal cards per row', () => {
+  assert.deepEqual([layoutGroupPoster(8).columns, layoutGroupPoster(8).rows], [4, 2])
 })
 
 test('larger groups add columns instead of extending the poster', () => {
