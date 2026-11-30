@@ -1,3 +1,4 @@
+import { uniformBoardPhotoUrls } from './posterUniformRanks.mjs'
 import { applyPortraitAlpha, findPortraitFrame, recoverPortraitEdges } from './posterAlpha.mjs'
 
 import wasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url'
@@ -12,7 +13,7 @@ const PORTRAIT_CACHE = 'hyperion-poster-assets-v1'
 export async function preparePortraitAssets(online: boolean) {
   if (!('caches' in window) || !('serviceWorker' in navigator)) return false
   const cache = await caches.open(PORTRAIT_CACHE)
-  const assets = [MODEL_URL, LANDMARKS_URL, wasmLoaderPath, wasmBinaryPath]
+  const assets = [MODEL_URL, LANDMARKS_URL, wasmLoaderPath, wasmBinaryPath, ...uniformBoardPhotoUrls]
   const missing = (await Promise.all(assets.map(async url => await cache.match(url) ? null : url)))
     .filter((url): url is string => url !== null)
   if (missing.length && !online) return false

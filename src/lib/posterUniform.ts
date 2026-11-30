@@ -1,22 +1,28 @@
 import type { PortraitFrame } from './posterAlpha.mjs'
 import { locatePortraitJaw } from './posterPortrait'
-import { drawUniformInsignia, UNIFORM_BOARD_BOUNDS, uniformCollarPlacement, uniformHeadPlacement } from './posterUniformRanks.mjs'
+import { drawUniformInsignia, getUniformBoardPhoto, UNIFORM_BOARD_BOUNDS, uniformCollarPlacement, uniformHeadPlacement } from './posterUniformRanks.mjs'
 
 const UNIFORM_URL = '/posters/maritime-officer-uniform.webp'
 const CANVAS_WIDTH = 1400
 const CANVAS_HEIGHT = 1500
 const UNIFORM_WIDTH = 1120
 
-let uniformPromise: Promise<HTMLImageElement> | null = null
+const uniformImages = new Map<string, Promise<HTMLImageElement>>()
 
-function loadUniform() {
-  if (!uniformPromise) uniformPromise = new Promise<HTMLImageElement>((resolve, reject) => {
+function loadUniformImage(url: string) {
+  const existing = uniformImages.get(url)
+  if (existing) return existing
+  const loading = new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image()
     image.onload = () => resolve(image)
-    image.onerror = () => reject(new Error('The uniform image is unavailable. Reopen the poster editor to reload it.'))
-    image.src = UNIFORM_URL
-  }).catch(error => { uniformPromise = null; throw error })
-  return uniformPromise
+    image.onerror = () => reject(new Error('The uniform artwork is unavailable. Reopen the poster editor to reload it.'))
+    image.src = url
+  }).catch(error => {
+    uniformImages.delete(url)
+    throw error
+  })
+  uniformImages.set(url, loading)
+  return loading
 }
 
 function canvasBlob(canvas: HTMLCanvasElement): Promise<Blob> {
@@ -52,7 +58,9 @@ function drawHead(
 }
 
 export async function composeUniformPortrait(cutout: HTMLImageElement, frame: PortraitFrame, trackId: string) {
-  const [uniform, sourceJaw] = await Promise.all([loadUniform(), locatePortraitJaw(cutout)])
+  const [uniform, boardPhoto, sourceJaw] = await Promise.all([
+    loadUniformImage(UNIFORM_URL), loadUniformImage(getUniformBoardPhoto(trackId)), locatePortraitJaw(cutout),
+  ])
   const placement = uniformHeadPlacement(frame)
   const jaw = sourceJaw.map(point => ({
     x: placement.left + point.x * placement.scale,
@@ -76,7 +84,7 @@ export async function composeUniformPortrait(cutout: HTMLImageElement, frame: Po
   shirtCtx.translate(collar.left, collar.top)
   shirtCtx.scale(widthRatio, ratio)
   shirtCtx.drawImage(uniform, 0, 0)
-  drawUniformInsignia(shirtCtx, trackId)
+  drawUniformInsignia(shirtCtx, boardPhoto)
   ctx.drawImage(shirt, 0, 0)
 
   // Fill the narrow neckline from the portrait's jaw texture. Capturing
