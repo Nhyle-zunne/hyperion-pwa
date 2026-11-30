@@ -68,7 +68,7 @@ export default function AdminPosterGeneratorScreen() {
   const [originalPhoto, setOriginalPhoto] = useState<HTMLImageElement | null>(null)
   const [cutoutPhoto, setCutoutPhoto] = useState<Portrait | null>(null)
   const [uniformResult, setUniformResult] = useState<{
-    source: Portrait; trackId: string; frame?: PortraitFrame; body?: HTMLImageElement; head?: HTMLImageElement
+    source: Portrait; trackId: string; frame?: PortraitFrame; body?: HTMLImageElement; head?: HTMLImageElement; neck?: HTMLImageElement
   } | null>(null)
   const [photoName, setPhotoName] = useState('')
   const [useUniform, setUseUniform] = useState(true)
@@ -79,7 +79,7 @@ export default function AdminPosterGeneratorScreen() {
   const [photoPosition, setPhotoPosition] = useState(DEFAULT_POSITION)
   const [headPosition, setHeadPosition] = useState(DEFAULT_POSITION)
   const uniformPhoto = uniformResult?.source === cutoutPhoto && uniformResult?.trackId === trackId ? uniformResult : null
-  const uniformActive = Boolean(!useOriginal && useUniform && uniformPhoto?.body && uniformPhoto.head)
+  const uniformActive = Boolean(!useOriginal && useUniform && uniformPhoto?.body && uniformPhoto.head && uniformPhoto.neck)
   const position = uniformActive ? headPosition : photoPosition
   const setPosition = uniformActive ? setHeadPosition : setPhotoPosition
   const { scalePercent, xOffsetPercent, yOffsetPercent } = position
@@ -134,9 +134,9 @@ export default function AdminPosterGeneratorScreen() {
     setPhotoStatus('Background removed. Fitting the rank uniform and shoulder boards…')
     void (async () => {
       const prepared = await composeUniformPortrait(cutoutPhoto.image, cutoutPhoto.frame, trackId)
-      const [body, head] = await Promise.all([loadPhoto(prepared.bodyBlob), loadPhoto(prepared.headBlob)])
+      const [body, head, neck] = await Promise.all([loadPhoto(prepared.bodyBlob), loadPhoto(prepared.headBlob), loadPhoto(prepared.neckBlob)])
       if (!active) return
-      setUniformResult({ source: cutoutPhoto, trackId, body, head, frame: prepared.frame })
+      setUniformResult({ source: cutoutPhoto, trackId, body, head, neck, frame: prepared.frame })
       setPhotoStatus('Dress uniform ready. Adjust the head separately from the uniform, or use the original photo.')
     })().catch(error => {
       if (!active) return
@@ -150,18 +150,19 @@ export default function AdminPosterGeneratorScreen() {
   const portrait = useOriginal ? originalPhoto : (uniformActive ? uniformPhoto?.body : null) || cutoutPhoto?.image || originalPhoto
   const portraitFrame = useOriginal ? undefined : (uniformActive ? uniformPhoto?.frame : null) || cutoutPhoto?.frame
   const uniformHead = uniformActive ? uniformPhoto?.head : null
+  const uniformNeck = uniformActive ? uniformPhoto?.neck : null
   const gestures = usePosterPortraitGestures(canvasRef, portraitLayerRef,
     Boolean(access.allowed && artwork && portrait && !photoBusy && !uniformBusy && !renderError),
     position, setPosition, uniformActive ? HEAD_MOVE_LIMITS : PHOTO_MOVE_LIMITS)
   useEffect(() => {
     if (!artwork || !canvasRef.current || !access.allowed) return
     try {
-      portraitLayerRef.current = renderPoster(canvasRef.current, artwork, { track, name, date, school, company, portrait, portraitFrame, uniformHead, ...position }) ?? null
+      portraitLayerRef.current = renderPoster(canvasRef.current, artwork, { track, name, date, school, company, portrait, portraitFrame, uniformHead, uniformNeck, ...position }) ?? null
       setRenderError('')
     } catch (error) {
       setRenderError(error instanceof Error ? error.message : 'Could not render the poster.')
     }
-  }, [artwork, access.allowed, track, name, date, school, company, portrait, portraitFrame, uniformHead, position])
+  }, [artwork, access.allowed, track, name, date, school, company, portrait, portraitFrame, uniformHead, uniformNeck, position])
 
   async function loadPhoto(blob: Blob) {
     const image = new Image()

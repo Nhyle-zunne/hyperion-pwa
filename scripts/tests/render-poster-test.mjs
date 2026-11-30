@@ -196,9 +196,10 @@ test('rank uniform stays fixed while head size and head offsets independently ch
 
   const shirt = { naturalWidth: 1400, naturalHeight: 1500 }
   const head = { naturalWidth: 1400, naturalHeight: 1500 }
+  const neck = { naturalWidth: 1400, naturalHeight: 1500 }
   const content = {
     track: POSTER_TRACKS[0], name: 'Officer', date: '2026-11-30', school: '', company: '',
-    portrait: shirt, uniformHead: head,
+    portrait: shirt, uniformHead: head, uniformNeck: neck,
     portraitFrame: { top: 25, bottom: 1495, headCenter: 700, headWidth: 420, uniformChinY: 510,
       shoulderBounds: { left: -410, right: 413 }, bodyBounds: { left: -560, right: 560 } },
     scalePercent: 100, xOffsetPercent: 0, yOffsetPercent: 0,
@@ -206,7 +207,12 @@ test('rank uniform stays fixed while head size and head offsets independently ch
   const renderAt = overrides => {
     drawings.length = 0
     renderPoster(canvas, { background: {}, closingMessage: { naturalWidth: 850, naturalHeight: 145 } }, { ...content, ...overrides })
-    return { shirt: drawings.filter(call => call.image === shirt), head: drawings.filter(call => call.image === head) }
+    return {
+      shirt: drawings.filter(call => call.image === shirt),
+      head: drawings.filter(call => call.image === head),
+      neck: drawings.filter(call => call.image === neck),
+      layerOrder: drawings.map(call => call.image),
+    }
   }
 
   const normal = renderAt({})
@@ -215,6 +221,10 @@ test('rank uniform stays fixed while head size and head offsets independently ch
   assert.deepEqual(adjusted.shirt, normal.shirt, 'uniform placement must not shift when adjusting only the face')
   assert.equal(normal.head.length, 1, 'head is drawn as a separate layer')
   assert.equal(adjusted.head.length, 1)
+  assert.equal(normal.neck.length, 1, 'the skin-colored neck moves with the face')
+  assert.ok(normal.layerOrder.indexOf(neck) < normal.layerOrder.indexOf(shirt), 'neck must be behind the fixed opaque uniform')
+  assert.ok(normal.layerOrder.indexOf(shirt) < normal.layerOrder.indexOf(head), 'face stays in front of the collar')
+  assert.deepEqual(adjusted.neck[0].bounds, adjusted.head[0].bounds, 'neck and face share the same transform on every slider adjustment')
   assert.ok(adjusted.head[0].bounds[2] > normal.head[0].bounds[2] * 1.3, 'head size slider visibly enlarges face')
   assert.notEqual(adjusted.head[0].bounds[0], normal.head[0].bounds[0], 'horizontal offset moves the head')
   assert.notEqual(adjusted.head[0].bounds[1], normal.head[0].bounds[1], 'vertical offset moves the head')

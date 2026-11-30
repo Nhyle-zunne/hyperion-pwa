@@ -27,9 +27,9 @@ export function uniformHeadPlacement(frame) {
 
 export function uniformCollarPlacement(chin, shirtScale, canvasWidth, shirtWidth) {
   const neckEnd = chin.y + 53
-  // The upright dress collar meets the jaw at its front rim, with the
-  // shirt fully covering the neck below it.
-  const necklineTipY = 145
+  // Lower the collar slightly below the jaw so the candidate's own neck can
+  // bridge the opening. The previous 145px anchor hid the neck entirely.
+  const necklineTipY = 115
   const left = Math.max(0, Math.min(chin.x - shirtWidth / 2, canvasWidth - shirtWidth))
   return { left, top: chin.y - necklineTipY * shirtScale, frontTop: chin.y, neckEnd }
 }
@@ -37,10 +37,42 @@ export function uniformCollarPlacement(chin, shirtScale, canvasWidth, shirtWidth
 // Measured in pixels on maritime-officer-dress-uniform.webp. The local x axis runs
 // from the sleeve toward the collar and the y axis crosses the fabric.
 const shoulderBoards = [
-  { x: 174, y: 219, alongX: 227, alongY: -89, acrossX: 9, acrossY: 51 },
-  { x: 1098, y: 220, alongX: -226, alongY: -88, acrossX: -10, acrossY: 50 },
+  { x: 167, y: 181, alongX: 248, alongY: -86, acrossX: 13, acrossY: 63 },
+  { x: 1101, y: 181, alongX: -248, alongY: -86, acrossX: -13, acrossY: 63 },
 ]
-export const UNIFORM_BOARD_BOUNDS = Object.freeze({ left: 171, right: 1101 })
+export const UNIFORM_BOARD_BOUNDS = Object.freeze({ left: 167, right: 1101 })
+
+/** Retain the candidate's real neck below the jaw, masked behind the upright collar. */
+export function drawUniformNeck(ctx, cutout, placement, jaw) {
+  const chin = jaw[10]
+  const halfWidth = Math.max(48, Math.min(86, Math.abs(jaw[13].x - jaw[7].x) * 0.56))
+  const topHalfWidth = halfWidth * 0.68
+  const top = chin.y - 23
+  const bottom = chin.y + 53
+  ctx.save()
+  ctx.beginPath()
+  ctx.moveTo(chin.x - topHalfWidth, top)
+  ctx.bezierCurveTo(chin.x - topHalfWidth, chin.y + 6, chin.x - halfWidth, chin.y + 20, chin.x - halfWidth, bottom)
+  ctx.bezierCurveTo(chin.x, bottom + 7, chin.x + halfWidth, bottom + 7, chin.x + halfWidth, bottom)
+  ctx.bezierCurveTo(chin.x + halfWidth, chin.y + 20, chin.x + topHalfWidth, chin.y + 6, chin.x + topHalfWidth, top)
+  ctx.closePath()
+  ctx.clip()
+  // A head-only upload may not contain any neck pixels. Extend a narrow strip
+  // of the person's own chin skin beneath the jaw instead of exposing the
+  // poster background or substituting a generic skin tone.
+  const sourceX = (chin.x - placement.left) / placement.scale
+  const sourceY = (chin.y - placement.top) / placement.scale
+  const sampleWidth = Math.max(1, Math.min(cutout.naturalWidth, halfWidth * 2 / placement.scale))
+  const sampleHeight = Math.max(1, Math.min(cutout.naturalHeight, 24 / placement.scale))
+  const sampleLeft = Math.max(0, Math.min(cutout.naturalWidth - sampleWidth, sourceX - sampleWidth / 2))
+  const sampleTop = Math.max(0, Math.min(cutout.naturalHeight - sampleHeight, sourceY - sampleHeight - 6 / placement.scale))
+  ctx.drawImage(cutout, sampleLeft, sampleTop, sampleWidth, sampleHeight,
+    chin.x - halfWidth, chin.y - 10, halfWidth * 2, bottom - chin.y + 10)
+  // Where the photo already includes a natural neck it replaces the fallback.
+  ctx.drawImage(cutout, placement.left, placement.top,
+    cutout.naturalWidth * placement.scale, cutout.naturalHeight * placement.scale)
+  ctx.restore()
+}
 
 export function drawUniformInsignia(ctx, photo) {
   const photoHeight = photo.naturalHeight / 2

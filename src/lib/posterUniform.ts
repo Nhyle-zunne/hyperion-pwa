@@ -1,6 +1,6 @@
 import type { PortraitFrame } from './posterAlpha.mjs'
 import { locatePortraitJaw } from './posterPortrait'
-import { drawUniformInsignia, getUniformBoardPhoto, UNIFORM_BOARD_BOUNDS, uniformCollarPlacement, uniformHeadPlacement } from './posterUniformRanks.mjs'
+import { drawUniformInsignia, drawUniformNeck, getUniformBoardPhoto, UNIFORM_BOARD_BOUNDS, uniformCollarPlacement, uniformHeadPlacement } from './posterUniformRanks.mjs'
 
 const UNIFORM_URL = '/posters/maritime-officer-dress-uniform.webp'
 const CANVAS_WIDTH = 1400
@@ -86,10 +86,13 @@ export async function composeUniformPortrait(cutout: HTMLImageElement, frame: Po
   shirtCtx.scale(widthRatio, ratio)
   shirtCtx.drawImage(uniform, 0, 0)
   drawUniformInsignia(shirtCtx, boardPhoto)
-  // Align the opaque inner collar lip directly beneath the detected chin.
-  // The dress tunic itself closes the neck: no skin patch or flat white
-  // rectangle is drawn between the face and the garment.
-  ctx.drawImage(shirt, 0, 0)
+
+  const neckLayer = document.createElement('canvas')
+  neckLayer.width = CANVAS_WIDTH
+  neckLayer.height = CANVAS_HEIGHT
+  const neckCtx = neckLayer.getContext('2d')
+  if (!neckCtx) throw new Error('Canvas is unavailable for neck processing.')
+  drawUniformNeck(neckCtx, cutout, placement, jaw)
 
   const headLayer = document.createElement('canvas')
   headLayer.width = CANVAS_WIDTH
@@ -98,12 +101,16 @@ export async function composeUniformPortrait(cutout: HTMLImageElement, frame: Po
   if (!headCtx) throw new Error('Canvas is unavailable for portrait processing.')
   drawHead(headCtx, cutout, placement, jaw)
 
-  const bodyBlob = await canvasBlob(canvas)
+  // The neck stays beneath the opaque white collar even after an admin moves
+  // or scales the face; Individual renders the same layer order on every frame.
+  ctx.drawImage(neckLayer, 0, 0)
+  ctx.drawImage(shirt, 0, 0)
   ctx.drawImage(headLayer, 0, 0)
 
   return {
     blob: await canvasBlob(canvas),
-    bodyBlob,
+    bodyBlob: await canvasBlob(shirt),
+    neckBlob: await canvasBlob(neckLayer),
     headBlob: await canvasBlob(headLayer),
     frame: {
       top: 25, bottom: CANVAS_HEIGHT - 5, headCenter: 700, headWidth: 420, uniformChinY: chin.y,
