@@ -25,6 +25,27 @@ export function uniformHeadPlacement(frame) {
   return { scale, headTop: 25, headCenter: 700, left: 700 - frame.headCenter * scale, top: 25 - frame.top * scale }
 }
 
+export function uniformHeadCrop(jaw, center) {
+  const chinIndex = 10
+  const chin = jaw[chinIndex]
+  const margin = 350
+  const left = center - margin
+  const right = center + margin
+  // Face landmarks follow the cheeks, inside the ears. Let the existing
+  // background mask define the entire upper silhouette until the lower jaw.
+  const outline = jaw.map((point, index) => {
+    if (index === chinIndex) return chin
+    const onLeft = index < chinIndex
+    const cheekTop = jaw[onLeft ? 0 : jaw.length - 1].y
+    const earBottom = cheekTop + (chin.y - cheekTop) * 0.5
+    const taperEnd = cheekTop + (chin.y - cheekTop) * 0.84
+    const keepEar = Math.max(0, Math.min(1, (taperEnd - point.y) / Math.max(1, taperEnd - earBottom)))
+    const cheekX = chin.x + (point.x - chin.x) * 1.08
+    return { x: cheekX + ((onLeft ? left : right) - cheekX) * keepEar, y: point.y }
+  })
+  return [{ x: left, y: 0 }, ...outline, { x: right, y: 0 }]
+}
+
 export function uniformCollarPlacement(chin, shirtScale, canvasWidth, shirtWidth) {
   const neckEnd = chin.y + 53
   // Leave a short visible preset neck between the adjustable face and collar.
