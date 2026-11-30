@@ -23,6 +23,13 @@ export function uniformHeadPlacement(frame) {
   return { scale, headTop: 25, headCenter: 700, left: 700 - frame.headCenter * scale, top: 25 - frame.top * scale }
 }
 
+export function uniformCollarPlacement(chin, shirtScale, canvasWidth, shirtWidth) {
+  const neckEnd = chin.y + 53
+  const necklineTipY = 308
+  const left = Math.max(0, Math.min(chin.x - shirtWidth / 2, canvasWidth - shirtWidth))
+  return { left, top: neckEnd - necklineTipY * shirtScale, frontTop: chin.y + 6, neckEnd }
+}
+
 // Measured in pixels on maritime-officer-uniform.webp. The local x axis runs
 // from the sleeve toward the collar and the y axis crosses the fabric.
 const shoulderBoards = [

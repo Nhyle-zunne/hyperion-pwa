@@ -57,6 +57,8 @@ for (const asset of requiredOfflineAssets) {
 const portraitRuntime = files.filter(file => /^assets\/vision_wasm_internal-[\w-]+\.(?:js|wasm)$/.test(file));
 assert.equal(portraitRuntime.length, 2, 'Production publishes the local MediaPipe loader and WASM binary');
 assert.ok(files.includes('posters/selfie-segmenter-v1.tflite'), 'Production publishes the versioned portrait model');
+assert.ok(files.includes('posters/face-landmarker-v1.task'), 'Production publishes the local collar alignment model');
+assert.ok(!serviceWorker.includes('posters/face-landmarker-v1.task'), 'The collar model is downloaded only by the poster editor');
 assert.ok(files.includes('posters/maritime-officer-uniform.webp'), 'Production publishes the local rank uniform template');
 assert.ok(serviceWorker.includes('posters/maritime-officer-uniform.webp'), 'Rank uniform template works offline');
 assert.ok(serviceWorker.includes('hyperion-poster-assets-v1'), 'Poster assets have an on-demand offline cache');

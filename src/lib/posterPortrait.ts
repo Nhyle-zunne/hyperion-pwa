@@ -5,12 +5,14 @@ import wasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?ur
 
 // MediaPipe Selfie Segmenter, float16 v1, from the Google AI Edge Image Segmenter model catalog.
 const MODEL_URL = '/posters/selfie-segmenter-v1.tflite'
+// MediaPipe Face Landmarker, float16 v1, from the Google AI Edge model catalog.
+const LANDMARKS_URL = '/posters/face-landmarker-v1.task'
 const PORTRAIT_CACHE = 'hyperion-poster-assets-v1'
 
 export async function preparePortraitAssets(online: boolean) {
   if (!('caches' in window) || !('serviceWorker' in navigator)) return false
   const cache = await caches.open(PORTRAIT_CACHE)
-  const assets = [MODEL_URL, wasmLoaderPath, wasmBinaryPath]
+  const assets = [MODEL_URL, LANDMARKS_URL, wasmLoaderPath, wasmBinaryPath]
   const missing = (await Promise.all(assets.map(async url => await cache.match(url) ? null : url)))
     .filter((url): url is string => url !== null)
   if (missing.length && !online) return false
@@ -37,6 +39,37 @@ function getSegmenter() {
     throw error
   })
   return segmenterPromise
+}
+
+let faceLandmarkerPromise: ReturnType<typeof createFaceLandmarker> | null = null
+const jawByImage = new WeakMap<HTMLImageElement, { x: number; y: number }[]>()
+const jawIndices = [234, 93, 132, 58, 172, 136, 150, 149, 176, 148, 152, 377, 400, 378, 379, 365, 397, 288, 361, 323, 454]
+
+async function createFaceLandmarker() {
+  const { FaceLandmarker } = await import('@mediapipe/tasks-vision')
+  return FaceLandmarker.createFromOptions({ wasmLoaderPath, wasmBinaryPath }, {
+    baseOptions: { modelAssetPath: LANDMARKS_URL, delegate: 'CPU' },
+    runningMode: 'IMAGE',
+    numFaces: 1,
+  })
+}
+
+export async function locatePortraitJaw(image: HTMLImageElement) {
+  const known = jawByImage.get(image)
+  if (known) return known
+  faceLandmarkerPromise ??= createFaceLandmarker().catch(error => {
+    faceLandmarkerPromise = null
+    throw error
+  })
+  const landmarker = await faceLandmarkerPromise
+  const face = landmarker.detect(image).faceLandmarks[0]
+  if (!face) throw new Error('Could not fit the collar to this portrait. Use a front-facing photo with the chin visible.')
+  const jaw = jawIndices.map(index => ({
+    x: face[index].x * image.naturalWidth,
+    y: face[index].y * image.naturalHeight,
+  }))
+  jawByImage.set(image, jaw)
+  return jaw
 }
 
 function canvasBlob(canvas: HTMLCanvasElement): Promise<Blob> {

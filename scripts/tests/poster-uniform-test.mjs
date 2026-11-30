@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { getUniformRank, uniformHeadPlacement, drawUniformInsignia } from '../../src/lib/posterUniformRanks.mjs'
+import { getUniformRank, uniformHeadPlacement, drawUniformInsignia, uniformCollarPlacement } from '../../src/lib/posterUniformRanks.mjs'
 
 test('deck and engineering tracks map to the requested ranks and badges', () => {
   for (const id of ['oic_nw', 'gmdss']) assert.deepEqual(getUniformRank(id), { bars: 2, emblem: 'anchor' })
@@ -49,5 +49,15 @@ test('woven gold bands follow each shoulder board with matching rank counts', ()
       assert.ok(points.every((point, i) => !i || point.y < points[i - 1].y), 'Stripes rise toward the collar')
       assert.ok(points.every(point => board.x < 600 ? point.x < 300 : point.x > 975))
     }
+  }
+})
+
+test('collar follows the detected chin and closes over the front of the neck', () => {
+  for (const chin of [{ x: 682, y: 540 }, { x: 731, y: 672 }]) {
+    const collar = uniformCollarPlacement(chin, 1.1, 1400, 1120)
+    assert.equal(collar.left + 560, chin.x)
+    assert.equal(collar.top + 308 * 1.1, chin.y + 53)
+    assert.equal(collar.frontTop, chin.y + 6)
+    assert.ok(collar.frontTop < collar.neckEnd)
   }
 })

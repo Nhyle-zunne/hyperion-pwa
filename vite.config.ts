@@ -60,7 +60,7 @@ export default defineConfig({
         runtimeCaching: [
           {
             urlPattern: ({ request, sameOrigin }) => sameOrigin &&
-              /\/(?:assets\/vision_wasm_internal-[\w-]+\.(?:js|wasm)|posters\/selfie-segmenter-v1\.tflite)$/.test(request.url),
+              /\/(?:assets\/vision_wasm_internal-[\w-]+\.(?:js|wasm)|posters\/(?:selfie-segmenter-v1\.tflite|face-landmarker-v1\.task))$/.test(request.url),
             handler: 'CacheFirst',
             options: {
               cacheName: 'hyperion-poster-assets-v1',
