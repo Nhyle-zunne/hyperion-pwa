@@ -18,14 +18,22 @@ try {
   await posterPage.locator('#poster-group-panel').getByLabel('Full name', { exact: true }).fill('First Passer')
   await posterPage.locator('#poster-group-panel').getByLabel('Licensure track').selectOption('gmdss')
   await posterPage.locator('#poster-group-panel').getByLabel('Examination date').fill('2026-11-27')
-  await posterPage.getByLabel('Original portrait').setInputFiles({
+  for (const id of ['poster-photo', 'group-passer-photo-1']) {
+    assert.equal(await posterPage.evaluate(id => {
+      const input = document.getElementById(id)
+      window.recheckFixturePosterAccess()
+      return input !== null && input === document.getElementById(id)
+    }, id), true, 'Foreground access rechecks keep the native file input mounted')
+  }
+  await posterPage.locator('#poster-group-panel').getByLabel('Upload portrait').setInputFiles({
     name: 'test-portrait.png', mimeType: 'image/png',
     buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1cAAAAASUVORK5CYII=', 'base64'),
   })
+  await posterPage.getByText('Selected photo: test-portrait.png', { exact: true }).waitFor({ timeout: 3000 })
   await posterPage.getByRole('button', { name: 'Add passer', exact: true }).first().click()
   await posterPage.locator('#poster-group-panel').getByLabel('Full name', { exact: true }).nth(1).fill('Second Passer')
   await posterPage.getByRole('button', { name: 'Move up passer 2' }).click()
-  await posterPage.getByRole('img', { name: 'Original portrait for First Passer' }).waitFor()
+  await posterPage.getByRole('img', { name: 'Portrait for First Passer' }).waitFor()
   const draftSaved = () => posterPage.getByText('Group draft saved on this device.', { exact: true }).waitFor()
   await draftSaved()
   await posterPage.evaluate(() => window.dispatchEvent(new Event('focus')))
@@ -35,16 +43,17 @@ try {
   await posterPage.waitForFunction(() => document.querySelector('#group-passer-name-2')?.value === 'Second Passer', null, { timeout: 3000 })
   assert.equal(await posterPage.getByLabel('Licensure examination month').inputValue(), '2026-11')
   assert.equal(await posterPage.locator('#poster-group-panel').getByLabel('Examination date').nth(1).inputValue(), '2026-11-27')
-  await posterPage.getByRole('img', { name: 'Original portrait for First Passer' }).waitFor()
+  await posterPage.getByRole('img', { name: 'Portrait for First Passer' }).waitFor()
   assert.equal(await posterPage.locator('#poster-group-panel').getByLabel('Licensure track').nth(1).inputValue(), 'gmdss')
   await posterPage.evaluate(() => window.emitFixtureAuth('SIGNED_OUT'))
   await posterPage.getByText('Administrator access is required', { exact: false }).waitFor()
   await posterPage.evaluate(() => window.emitFixtureAuth('SIGNED_IN'))
-  await posterPage.getByRole('img', { name: 'Original portrait for First Passer' }).waitFor()
+  await posterPage.getByRole('img', { name: 'Portrait for First Passer' }).waitFor()
   await posterPage.getByRole('button', { name: 'Remove passer 1' }).click()
   await draftSaved()
   await posterPage.reload()
-  await posterPage.getByRole('img', { name: 'Original portrait for First Passer' }).waitFor()
+  await posterPage.getByRole('img', { name: 'Portrait for First Passer' }).waitFor()
+  await posterPage.getByText('Selected photo: test-portrait.png', { exact: true }).waitFor()
   const names = posterPage.locator('#poster-group-panel').getByLabel('Full name', { exact: true })
   assert.equal(await names.count(), 1)
   assert.equal(await names.first().inputValue(), 'First Passer')
@@ -53,7 +62,7 @@ try {
     window.switchFixtureAccount()
   })
   await posterPage.waitForFunction(() => document.querySelector('#group-passer-name-1')?.value === '')
-  assert.equal(await posterPage.getByRole('img', { name: 'Original portrait for First Passer' }).count(), 0)
+  assert.equal(await posterPage.getByRole('img', { name: 'Portrait for First Passer' }).count(), 0)
   console.log('PASS: group poster draft restores fields, order and portraits after focus, reload and reauthentication, with separate drafts for each admin')
   await posterPage.close()
 

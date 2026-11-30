@@ -9,9 +9,12 @@ import { POSTER_TRACKS, formatPosterDate, fullPosterName } from '../lib/posterTr
 import { createPosterCaption, POSTER_CAPTION_STYLES } from '../lib/posterCaptions.mjs'
 import type { PortraitFrame } from '../lib/posterAlpha.mjs'
 import { preparePortraitAssets, removePortraitBackground } from '../lib/posterPortrait'
+import { composeUniformPortrait } from '../lib/posterUniform'
 import { downloadPoster, loadPosterArtwork, renderPoster, type PosterArtwork } from '../lib/renderPoster'
 import AdminGroupPosterGenerator from './AdminGroupPosterGenerator'
 import './AdminPosterGeneratorScreen.css'
+
+type Portrait = { image: HTMLImageElement; frame: PortraitFrame }
 
 const DEFAULT_POSITION = { scalePercent: 100, xOffsetPercent: 0, yOffsetPercent: 0 }
 
@@ -31,7 +34,16 @@ export default function AdminPosterGeneratorScreen() {
   const [offlineAssetsReady, setOfflineAssetsReady] = useState<boolean | null>(null)
   const [searchParams, setSearchParams] = useSearchParams()
   const mode = searchParams.get('mode') === 'group' ? 'group' : 'individual'
-  const groupPosterOwner = online ? userId : offlineAccess.ownerId
+  const checking = (online && !authReady) || !access.checked
+  const verifiedOwner = online ? userId : offlineAccess.ownerId
+  const lastVerifiedOwner = useRef<string | undefined>(undefined)
+  const retainDuringCheck = checking && lastVerifiedOwner.current !== undefined
+    && (online ? userId === lastVerifiedOwner.current : !userId || userId === lastVerifiedOwner.current)
+  const groupPosterOwner = retainDuringCheck ? lastVerifiedOwner.current : verifiedOwner
+
+  useEffect(() => {
+    if (!checking) lastVerifiedOwner.current = access.allowed ? verifiedOwner : undefined
+  }, [access.allowed, checking, verifiedOwner])
 
   function setMode(nextMode: 'individual' | 'group') {
     const params = new URLSearchParams(searchParams)
@@ -52,7 +64,10 @@ export default function AdminPosterGeneratorScreen() {
   const captionRef = useRef<HTMLTextAreaElement>(null)
   const [artwork, setArtwork] = useState<PosterArtwork | null>(null)
   const [originalPhoto, setOriginalPhoto] = useState<HTMLImageElement | null>(null)
-  const [cutoutPhoto, setCutoutPhoto] = useState<{ image: HTMLImageElement; frame: PortraitFrame } | null>(null)
+  const [cutoutPhoto, setCutoutPhoto] = useState<Portrait | null>(null)
+  const [uniformResult, setUniformResult] = useState<{ source: Portrait; trackId: string; portrait?: Portrait } | null>(null)
+  const [photoName, setPhotoName] = useState('')
+  const [useUniform, setUseUniform] = useState(true)
   const [useOriginal, setUseOriginal] = useState(false)
   const [photoStatus, setPhotoStatus] = useState('Upload a candidate portrait to remove its background automatically.')
   const [photoBusy, setPhotoBusy] = useState(false)
@@ -62,7 +77,6 @@ export default function AdminPosterGeneratorScreen() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const portraitLayerRef = useRef<HTMLCanvasElement | null>(null)
   const photoRequestRef = useRef(0)
-  const objectUrlsRef = useRef<string[]>([])
 
   useEffect(() => {
     if (!supabase || !online) {
@@ -103,13 +117,33 @@ export default function AdminPosterGeneratorScreen() {
 
   useEffect(() => () => {
     photoRequestRef.current++
-    objectUrlsRef.current.forEach(url => URL.revokeObjectURL(url))
   }, [])
 
-  const portrait = useOriginal ? originalPhoto : cutoutPhoto?.image || originalPhoto
-  const portraitFrame = useOriginal ? undefined : cutoutPhoto?.frame
+  useEffect(() => {
+    if (!cutoutPhoto) return
+    let active = true
+    setPhotoStatus('Background removed. Fitting the rank uniform and shoulder boards…')
+    void (async () => {
+      const prepared = await composeUniformPortrait(cutoutPhoto.image, cutoutPhoto.frame, trackId)
+      const image = await loadPhoto(prepared.blob)
+      if (!active) return
+      setUniformResult({ source: cutoutPhoto, trackId, portrait: { image, frame: prepared.frame } })
+      setPhotoStatus('Rank uniform ready. Adjust the portrait position or select the original photo if needed.')
+    })().catch(error => {
+      if (!active) return
+      setUniformResult({ source: cutoutPhoto, trackId })
+      setPhotoStatus(error instanceof Error ? `${error.message} Background-removed photo is available.` : 'Uniform unavailable. Use the background-removed photo.')
+    })
+    return () => { active = false }
+  }, [cutoutPhoto, trackId])
+
+  const hasCurrentUniformResult = uniformResult?.source === cutoutPhoto && uniformResult?.trackId === trackId
+  const uniformPhoto = hasCurrentUniformResult ? uniformResult?.portrait : undefined
+  const uniformBusy = Boolean(cutoutPhoto && !hasCurrentUniformResult)
+  const portrait = useOriginal ? originalPhoto : (useUniform ? uniformPhoto?.image : null) || cutoutPhoto?.image || originalPhoto
+  const portraitFrame = useOriginal ? undefined : (useUniform ? uniformPhoto?.frame : null) || cutoutPhoto?.frame
   const gestures = usePosterPortraitGestures(canvasRef, portraitLayerRef,
-    Boolean(access.allowed && artwork && portrait && !photoBusy && !renderError), position, setPosition)
+    Boolean(access.allowed && artwork && portrait && !photoBusy && !uniformBusy && !renderError), position, setPosition)
   useEffect(() => {
     if (!artwork || !canvasRef.current || !access.allowed) return
     try {
@@ -121,14 +155,15 @@ export default function AdminPosterGeneratorScreen() {
   }, [artwork, access.allowed, track, name, date, school, company, portrait, portraitFrame, position])
 
   async function loadPhoto(blob: Blob) {
+    const image = new Image()
     const url = URL.createObjectURL(blob)
-    objectUrlsRef.current.push(url)
-    return new Promise<HTMLImageElement>((resolve, reject) => {
-      const image = new Image()
-      image.onload = () => resolve(image)
-      image.onerror = () => reject(new Error('This image could not be opened. Choose another portrait.'))
+    try {
       image.src = url
-    })
+      await image.decode()
+      return image
+    } finally {
+      URL.revokeObjectURL(url)
+    }
   }
 
   function resetPhotoPosition() {
@@ -136,23 +171,27 @@ export default function AdminPosterGeneratorScreen() {
   }
 
   async function handlePhoto(file: File) {
-    const request = ++photoRequestRef.current
-    gestures.select(false)
-    setOriginalPhoto(null)
-    setCutoutPhoto(null)
-    setUseOriginal(false)
     if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 20 * 1024 * 1024) {
-      setPhotoBusy(false)
       setPhotoStatus('Use a PNG, JPEG or WebP photo smaller than 20 MB.')
       return
     }
-    resetPhotoPosition()
+    const request = ++photoRequestRef.current
+    gestures.select(false)
     setPhotoBusy(true)
-    setPhotoStatus('Preparing portrait and removing background on this device...')
+    setPhotoStatus('Opening portrait…')
+    let opened = false
     try {
       const original = await loadPhoto(file)
       if (request !== photoRequestRef.current) return
+      opened = true
+      resetPhotoPosition()
       setOriginalPhoto(original)
+      setPhotoName(file.name)
+      setCutoutPhoto(null)
+      setUniformResult(null)
+      setUseUniform(true)
+      setUseOriginal(false)
+      setPhotoStatus('Photo selected. Preparing the rank uniform…')
       // Yield one frame so the processing state can be painted before inference starts.
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
       const { blob, frame } = await removePortraitBackground(file)
@@ -160,9 +199,11 @@ export default function AdminPosterGeneratorScreen() {
       const cutout = await loadPhoto(blob)
       if (request !== photoRequestRef.current) return
       setCutoutPhoto({ image: cutout, frame })
-      setPhotoStatus('Background removed and portrait positioned. Adjust it in the preview or use the sliders.')
+      setPhotoStatus('Background removed. Preparing the rank uniform…')
     } catch {
-      if (request === photoRequestRef.current) setPhotoStatus('Automatic removal was unavailable. The original photo is still available. Check your connection and try another photo.')
+      if (request === photoRequestRef.current) setPhotoStatus(opened
+        ? 'Automatic uniform is unavailable. The selected portrait is still available.'
+        : 'Could not open the selected portrait. Try a PNG, JPEG or WebP image.')
     } finally {
       if (request === photoRequestRef.current) setPhotoBusy(false)
     }
@@ -179,12 +220,15 @@ export default function AdminPosterGeneratorScreen() {
     }
   }
 
-  const canDownload = Boolean(access.allowed && artwork && name.trim() && school.trim() && formatPosterDate(date) && portrait && !photoBusy && !renderError)
+  const canDownload = Boolean(access.allowed && artwork && name.trim() && school.trim() && formatPosterDate(date) && portrait && !photoBusy && !uniformBusy && !renderError)
 
-  if ((online && !authReady) || !access.checked) return <section className="screen admin-poster"><p role="status">Checking administrator access...</p></section>
-  if (!access.allowed) return <section className="screen admin-poster"><AdminNavigation /><h1>Poster Generator</h1><p role="alert">{online ? 'Administrator access is required to use this tool.' : 'Reconnect to verify admin access for this device.'}</p></section>
+  if (checking && !retainDuringCheck) return <section className="screen admin-poster"><p role="status">Checking administrator access...</p></section>
+  if (!checking && !access.allowed) return <section className="screen admin-poster"><AdminNavigation /><h1>Poster Generator</h1><p role="alert">{online ? 'Administrator access is required to use this tool.' : 'Reconnect to verify admin access for this device.'}</p></section>
 
   return <section className="screen admin-poster">
+    {checking && <p role="status">Checking administrator access...</p>}
+    {/* A foreground recheck can start as the system file picker closes. Keep its input mounted. */}
+    <div hidden={checking}>
     <AdminNavigation />
     <header className="admin-poster__heading">
       <h1>POSTER GENERATOR</h1>
@@ -237,9 +281,17 @@ export default function AdminPosterGeneratorScreen() {
 
         <h2>CANDIDATE PHOTO</h2>
         <label htmlFor="poster-photo">Upload portrait</label>
-        <input id="poster-photo" type="file" accept="image/png,image/jpeg,image/webp" onChange={event => { const file = event.target.files?.[0]; if (file) void handlePhoto(file) }} />
+        <input id="poster-photo" type="file" accept="image/png,image/jpeg,image/webp"
+          onClick={event => { event.currentTarget.value = '' }}
+          onChange={event => { const file = event.target.files?.[0]; if (file) void handlePhoto(file) }} />
+        {photoName && <small className="admin-poster__hint">Selected photo: {photoName}</small>}
         <p className="admin-poster__hint" role="status" aria-live="polite">{photoStatus}</p>
-        {cutoutPhoto && <label className="admin-poster__checkbox"><input type="checkbox" checked={useOriginal} onChange={event => setUseOriginal(event.target.checked)} />Use original photo without background removal</label>}
+        {cutoutPhoto && <>
+          <label className="admin-poster__checkbox"><input type="checkbox" checked={useUniform && !useOriginal} disabled={!uniformPhoto}
+            onChange={event => { setUseUniform(event.target.checked); setUseOriginal(false) }} />Replace clothing with rank uniform (2 / 3 / 4 bars)</label>
+          <label className="admin-poster__checkbox"><input type="checkbox" checked={useOriginal}
+            onChange={event => setUseOriginal(event.target.checked)} />Use original photo without background removal</label>
+        </>}
 
         <div className="admin-poster__sliders">
           <label htmlFor="poster-scale">Portrait size <output>{scalePercent}%</output></label>
@@ -269,7 +321,7 @@ export default function AdminPosterGeneratorScreen() {
         onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) gestures.select(false) }}
         onKeyDown={event => { if (event.key === 'Escape' && gestures.active) gestures.select(false) }}>
         <div className="admin-poster__preview-heading"><h2>LIVE PREVIEW</h2><span>Square 2048 × 2048 PNG</span></div>
-        {portrait && !photoBusy && <div className="admin-poster__portrait-tools">
+        {portrait && !photoBusy && !uniformBusy && <div className="admin-poster__portrait-tools">
           <button type="button" className="btn btn-outline" aria-pressed={gestures.active}
             disabled={!artwork || Boolean(renderError)} onClick={() => gestures.select(!gestures.active)}>
             Adjust portrait in preview
@@ -294,6 +346,7 @@ export default function AdminPosterGeneratorScreen() {
     </div>
     <div className="admin-poster__tabpanel" id="poster-group-panel" role="tabpanel" aria-labelledby="poster-group-tab" hidden={mode !== 'group'}>
       {groupPosterOwner && <AdminGroupPosterGenerator key={groupPosterOwner} ownerId={groupPosterOwner} />}
+    </div>
     </div>
   </section>
 }

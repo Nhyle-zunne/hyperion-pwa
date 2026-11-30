@@ -8,7 +8,7 @@ const group = readFileSync(new URL('../../src/screens/AdminGroupPosterGenerator.
 
 test('Individual and Group live in the same protected admin route and preserve state on tab switches', () => {
   assert.match(parent, /useAdminCheckoutAccess\(online \? userId : undefined\)/)
-  assert.match(parent, /if \(!access\.allowed\)/)
+  assert.match(parent, /if \(!checking && !access\.allowed\)/)
   assert.match(parent, /role="tablist"/)
   assert.match(parent, /ArrowRight/)
   assert.match(parent, /ArrowLeft/)
@@ -31,7 +31,10 @@ test('group editor allows month, name, track, date and source photos for each pa
   assert.match(group, /downloadPoster\(/)
   assert.match(group, /dateMatchesGroupPosterMonth/)
   assert.match(group, /URL\.revokeObjectURL/)
-  assert.doesNotMatch(group, /supabase|removePortraitBackground|\.storage\.|fetch\(/)
+  assert.match(group, /removePortraitBackground\(file\)/)
+  assert.match(group, /composeUniformPortrait/)
+  assert.match(group, /Use original photo/)
+  assert.doesNotMatch(group, /supabase|\.storage\.|fetch\(/)
 })
 
 test('Group preview uses 4:5 scaling and keeps touch-friendly controls', () => {

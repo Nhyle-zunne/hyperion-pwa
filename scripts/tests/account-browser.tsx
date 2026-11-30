@@ -1,5 +1,6 @@
 import { useLicenseStore } from '../../src/stores/licenseStore'
 import React from 'react'
+import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, MemoryRouter, Route, Routes } from 'react-router-dom'
 import TopLoadingIndicator from '../../src/components/TopLoadingIndicator'
@@ -22,6 +23,9 @@ import '../../src/index.css'
 Object.assign(window, {
   releaseFixtureEntitlements, releaseFixtureCheckoutOrders, releaseFixtureCheckoutCancellation, switchFixtureAccount, clearFixtureTrackCategory, releaseFixtureHeldNullSession, emitFixtureAuth,
   accountFixtureCalls: fixtureCalls, beginFixtureLoading: beginPageLoading,
+  recheckFixturePosterAccess: () => flushSync(() => useLicenseStore.setState(state => ({
+    entitlementExpiryRevision: state.entitlementExpiryRevision + 1,
+  }))),
   setFixtureOfflineLicense: (enabled: boolean) => useLicenseStore.setState({
     entitlementUserId: enabled ? '11111111-1111-4111-8111-111111111111' : null,
     entitlementsVerified: enabled, cloudTrackIds: enabled ? ['DECK_OIC_NW'] : [],

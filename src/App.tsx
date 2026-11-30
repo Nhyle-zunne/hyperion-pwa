@@ -686,7 +686,7 @@ export default function App() {
       </div>}
       {!showOwnerContent && <div role="status" className="screen">Opening your saved progress…</div>}
       <main hidden={!showOwnerContent} style={{ display: showOwnerContent ? undefined : 'none', flex: 1, minHeight: 0, background: 'var(--bg)' }}>
-        {showOwnerContent && <div key={`${location.pathname}${location.search}`} className="route-transition" style={{ minHeight: "100%" }}>
+        {showOwnerContent && <div key={/^\/admin\/posters\/?$/.test(location.pathname) ? location.pathname : `${location.pathname}${location.search}`} className="route-transition" style={{ minHeight: "100%" }}>
         <RouteErrorBoundary>
         <Suspense fallback={<div role="status" aria-live="polite" style={{ minHeight: 220, display: 'grid', placeItems: 'center', color: 'var(--text-muted)' }}>Loading Hyperion…</div>}>
         <Routes>

@@ -2,10 +2,30 @@ import { useEffect, useRef, useState } from 'react'
 import { loadGroupPosterDraft, saveGroupPosterDraft, type GroupPosterPhotoChange } from '../lib/groupPosterDraft'
 import { downloadPoster } from '../lib/renderPoster'
 import { dateMatchesGroupPosterMonth, GROUP_POSTER_HEIGHT, GROUP_POSTER_WIDTH } from '../lib/groupPosterLayout.mjs'
+import type { PortraitFrame } from '../lib/posterAlpha.mjs'
+import { removePortraitBackground } from '../lib/posterPortrait'
+import { composeUniformPortrait } from '../lib/posterUniform'
 import { POSTER_TRACKS } from '../lib/posterTracks.mjs'
 import { loadGroupPosterArtwork, renderGroupPoster, type GroupPosterPasser } from '../lib/renderGroupPoster'
 
-type EditablePasser = GroupPosterPasser & { id: number; photoUrl: string | null }
+type Cutout = { image: HTMLImageElement; frame: PortraitFrame }
+type EditablePasser = GroupPosterPasser & {
+  id: number; photoName?: string; useOriginal?: boolean
+  original: HTMLImageElement | null; cutout: Cutout | null
+  uniform: HTMLImageElement | null
+}
+
+async function decodePhoto(blob: Blob) {
+  const photo = new Image()
+  photo.src = URL.createObjectURL(blob)
+  try {
+    await photo.decode()
+    return photo
+  } catch (error) {
+    URL.revokeObjectURL(photo.src)
+    throw error
+  }
+}
 
 function currentMonth() {
   const now = new Date()
@@ -13,7 +33,7 @@ function currentMonth() {
 }
 
 function emptyPasser(id: number): EditablePasser {
-  return { id, name: '', trackId: 'oic_nw', date: '', photo: null, photoUrl: null }
+  return { id, name: '', trackId: 'oic_nw', date: '', photo: null, original: null, cutout: null, uniform: null }
 }
 
 export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string }) {
@@ -34,8 +54,9 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
   const [busyPhotos, setBusyPhotos] = useState<number[]>([])
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const nextIdRef = useRef(2)
-  const photoUrlsRef = useRef(new Map<number, string>())
-  const photoRequestsRef = useRef(new Map<number, number>())
+  const originalUrls = useRef(new Map<number, string>())
+  const uniformUrls = useRef(new Map<number, string>())
+  const photoRequests = useRef(new Map<number, symbol>())
 
   useEffect(() => {
     let active = true
@@ -48,28 +69,27 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
   useEffect(() => {
     let active = true
     mountedRef.current = true
-    const urls = photoUrlsRef.current
-    const requests = photoRequestsRef.current
-    const fileUrls = new Set<string>()
+    const originals = originalUrls.current
+    const uniforms = uniformUrls.current
+    const requests = photoRequests.current
     void loadGroupPosterDraft(ownerId).then(async stored => {
       if (!active) return
       if (stored) {
         const restored = await Promise.all(stored.draft.passers.map(async (passer, index): Promise<EditablePasser> => {
+          const blank = { ...emptyPasser(passer.id), ...passer }
           const file = stored.photos[index]
-          if (!file) return { ...passer, photo: null, photoUrl: null }
-          const photoUrl = URL.createObjectURL(file)
-          fileUrls.add(photoUrl)
-          const photo = new Image()
-          photo.src = photoUrl
+          if (!file) return blank
           try {
-            await photo.decode()
-            fileUrls.delete(photoUrl)
-            if (active) urls.set(passer.id, photoUrl)
-            return { ...passer, photo, photoUrl }
+            const original = await decodePhoto(file)
+            if (!active) {
+              URL.revokeObjectURL(original.src)
+              return blank
+            }
+            originals.set(passer.id, original.src)
+            return { ...blank, photoName: passer.photoName ?? (file instanceof File ? file.name : undefined),
+              original, photo: original }
           } catch {
-            URL.revokeObjectURL(photoUrl)
-            fileUrls.delete(photoUrl)
-            return { ...passer, photo: null, photoUrl: null }
+            return blank
           }
         }))
         if (!active) return
@@ -78,9 +98,12 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
         editorRef.current = next
         setEditor(next)
         setDraftStatus('Group draft restored on this device.')
-        if (restored.some((passer, index) => stored.photos[index] && !passer.photo)) {
+        if (restored.some((passer, index) => stored.photos[index] && !passer.original)) {
           setDraftError('Some saved portraits could not be opened. Choose those photos again.')
         }
+        restored.forEach((passer, index) => {
+          if (passer.original) void processPortrait(passer.id, stored.photos[index])
+        })
       }
       canSaveRef.current = true
     }).catch(() => {
@@ -92,9 +115,10 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
       mountedRef.current = false
       canSaveRef.current = false
       requests.clear()
-      urls.forEach(url => URL.revokeObjectURL(url))
-      urls.clear()
-      fileUrls.forEach(url => URL.revokeObjectURL(url))
+      for (const urls of [originals, uniforms]) {
+        urls.forEach(url => URL.revokeObjectURL(url))
+        urls.clear()
+      }
     }
   }, [ownerId])
 
@@ -111,10 +135,10 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
     return () => cancelAnimationFrame(frame)
   }, [artwork, draftReady, month, passers])
 
-  function updateDraft(next: typeof editor, photoChange?: GroupPosterPhotoChange) {
+  function updateDraft(next: typeof editor, photoChange?: GroupPosterPhotoChange, persist = true) {
     editorRef.current = next
     setEditor(next)
-    if (!canSaveRef.current) return
+    if (!persist || !canSaveRef.current) return
 
     if (photoChange) pendingPhotos.current.set(photoChange.id, photoChange)
     const photos = [...pendingPhotos.current.values()]
@@ -122,7 +146,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
     setDraftStatus('Saving group draft…')
     void saveGroupPosterDraft(ownerId, {
       month: next.month,
-      passers: next.passers.map(({ id, name, trackId, date }) => ({ id, name, trackId, date })),
+      passers: next.passers.map(({ id, name, trackId, date, photoName, useOriginal }) => ({ id, name, trackId, date, photoName, useOriginal })),
     }, photos).then(() => {
       for (const change of photos) {
         if (pendingPhotos.current.get(change.id) === change) pendingPhotos.current.delete(change.id)
@@ -139,10 +163,10 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
     })
   }
 
-  function updatePasser(id: number, changes: Partial<EditablePasser>, photoChange?: GroupPosterPhotoChange) {
+  function updatePasser(id: number, changes: Partial<EditablePasser>, photoChange?: GroupPosterPhotoChange, persist = true) {
     const current = editorRef.current
     updateDraft({ ...current, passers: current.passers.map(passer =>
-      passer.id === id ? { ...passer, ...changes } : passer) }, photoChange)
+      passer.id === id ? { ...passer, ...changes } : passer) }, photoChange, persist)
   }
 
   function addPasser() {
@@ -162,10 +186,12 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
   function removePasser(id: number) {
     const current = editorRef.current
     if (current.passers.length === 1) return
-    photoRequestsRef.current.delete(id)
-    const url = photoUrlsRef.current.get(id)
-    if (url) URL.revokeObjectURL(url)
-    photoUrlsRef.current.delete(id)
+    photoRequests.current.delete(id)
+    for (const urls of [originalUrls.current, uniformUrls.current]) {
+      const url = urls.get(id)
+      if (url) URL.revokeObjectURL(url)
+      urls.delete(id)
+    }
     updateDraft({ ...current, passers: current.passers.filter(passer => passer.id !== id) }, { id, file: null })
     setBusyPhotos(items => items.filter(item => item !== id))
     setPhotoStatus(status => {
@@ -175,37 +201,89 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
     })
   }
 
+  function discardUniform(id: number) {
+    const url = uniformUrls.current.get(id)
+    if (url) URL.revokeObjectURL(url)
+    uniformUrls.current.delete(id)
+  }
+
+  async function processPortrait(id: number, file?: Blob, newFile?: File) {
+    const request = Symbol()
+    photoRequests.current.set(id, request)
+    const isCurrent = () => photoRequests.current.get(id) === request
+    const getPasser = () => editorRef.current.passers.find(passer => passer.id === id)!
+    const report = (message: string) => setPhotoStatus(status => ({ ...status, [id]: message }))
+    setBusyPhotos(items => items.includes(id) ? items : [...items, id])
+    report(newFile ? 'Opening portrait…' : file ? 'Preparing the rank uniform…' : 'Updating shoulder boards…')
+    try {
+      if (newFile) {
+        const original = await decodePhoto(newFile)
+        if (!isCurrent()) { URL.revokeObjectURL(original.src); return }
+        const previous = originalUrls.current.get(id)
+        originalUrls.current.set(id, original.src)
+        discardUniform(id)
+        updatePasser(id, {
+          original, photo: original, cutout: null, uniform: null, photoName: newFile.name, useOriginal: false,
+        }, { id, file: newFile })
+        if (previous) URL.revokeObjectURL(previous)
+        // Show and save the selected source before loading the model or fitting clothing.
+        report('Photo selected. Preparing the rank uniform…')
+        file = newFile
+      }
+
+      let cutout = getPasser().cutout
+      if (file) {
+        const { blob, frame } = await removePortraitBackground(file)
+        if (!isCurrent()) return
+        const image = await decodePhoto(blob)
+        URL.revokeObjectURL(image.src)
+        if (!isCurrent()) return
+        cutout = { image, frame }
+        updatePasser(id, { cutout }, undefined, false)
+      }
+      if (!cutout) return
+
+      // Rank changes during an in-flight job are picked up without running segmentation again.
+      while (isCurrent()) {
+        const requestedRank = getPasser().trackId
+        const { blob } = await composeUniformPortrait(cutout.image, cutout.frame, requestedRank)
+        if (!isCurrent()) return
+        const uniform = await decodePhoto(blob)
+        if (!isCurrent() || getPasser().trackId !== requestedRank) {
+          URL.revokeObjectURL(uniform.src)
+          continue
+        }
+        discardUniform(id)
+        uniformUrls.current.set(id, uniform.src)
+        const passer = getPasser()
+        updatePasser(id, { uniform, photo: passer.useOriginal ? passer.original : uniform }, undefined, false)
+        report('Uniform and shoulder boards ready.')
+        return
+      }
+    } catch {
+      if (isCurrent()) report(getPasser().original
+        ? 'Automatic uniform is unavailable. The selected portrait is still available.'
+        : 'Could not open the selected portrait. Try a PNG, JPEG or WebP image.')
+    } finally {
+      if (isCurrent()) {
+        photoRequests.current.delete(id)
+        setBusyPhotos(items => items.filter(item => item !== id))
+      }
+    }
+  }
+
+  function changeTrack(passer: EditablePasser, trackId: string) {
+    discardUniform(passer.id)
+    updatePasser(passer.id, { trackId, uniform: null, photo: passer.original })
+    if (passer.cutout && !photoRequests.current.has(passer.id)) void processPortrait(passer.id)
+  }
+
   function handlePhoto(id: number, file: File) {
     if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 20 * 1024 * 1024) {
       setPhotoStatus(status => ({ ...status, [id]: 'Use a PNG, JPEG or WebP image smaller than 20 MB.' }))
       return
     }
-
-    const request = (photoRequestsRef.current.get(id) || 0) + 1
-    photoRequestsRef.current.set(id, request)
-    setBusyPhotos(items => items.includes(id) ? items : [...items, id])
-    setPhotoStatus(status => ({ ...status, [id]: 'Opening original photo…' }))
-    const url = URL.createObjectURL(file)
-    const photo = new Image()
-    photo.onload = () => {
-      if (photoRequestsRef.current.get(id) !== request) {
-        URL.revokeObjectURL(url)
-        return
-      }
-      const previous = photoUrlsRef.current.get(id)
-      photoUrlsRef.current.set(id, url)
-      updatePasser(id, { photo, photoUrl: url }, { id, file })
-      if (previous) URL.revokeObjectURL(previous)
-      setBusyPhotos(items => items.filter(item => item !== id))
-      setPhotoStatus(status => ({ ...status, [id]: 'Original photo ready. No AI face editing is applied.' }))
-    }
-    photo.onerror = () => {
-      URL.revokeObjectURL(url)
-      if (photoRequestsRef.current.get(id) !== request) return
-      setBusyPhotos(items => items.filter(item => item !== id))
-      setPhotoStatus(status => ({ ...status, [id]: 'Could not open this photo. Try another image.' }))
-    }
-    photo.src = url
+    void processPortrait(id, undefined, file)
   }
 
   const allComplete = passers.every(passer =>
@@ -219,7 +297,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
       <h2>MONTHLY GROUP DETAILS</h2>
       <label htmlFor="group-poster-month">Licensure examination month</label>
       <input id="group-poster-month" type="month" value={month} onChange={event => updateDraft({ ...editorRef.current, month: event.target.value })} />
-      <p className="admin-poster__hint">All passers appear in one 4:5 portrait poster. Add a name, track, date and original photo for each person.</p>
+      <p className="admin-poster__hint">Add a name, track, date and portrait for each passer. The selected track sets their uniform and shoulder boards.</p>
 
       {draftError ? <p className="admin-poster__error" role="alert">{draftError}</p>
         : <p className="admin-poster__hint" role="status">{draftStatus || 'Group drafts are saved on this device.'}</p>}
@@ -251,7 +329,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
           <div>
             <label htmlFor={`group-passer-track-${passer.id}`}>Licensure track</label>
             <select id={`group-passer-track-${passer.id}`} value={passer.trackId}
-              onChange={event => updatePasser(passer.id, { trackId: event.target.value })}>
+              onChange={event => changeTrack(passer, event.target.value)}>
               {POSTER_TRACKS.map(track => <option key={track.id} value={track.id}>{track.label}</option>)}
             </select>
           </div>
@@ -263,12 +341,17 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
               && <small className="admin-poster__error">Choose a valid date in the selected month.</small>}
           </div>
           <div>
-            <label htmlFor={`group-passer-photo-${passer.id}`}>Original portrait</label>
+            <label htmlFor={`group-passer-photo-${passer.id}`}>Upload portrait</label>
             <input id={`group-passer-photo-${passer.id}`} type="file" accept="image/png,image/jpeg,image/webp"
+              onClick={event => { event.currentTarget.value = '' }}
               onChange={event => { const file = event.target.files?.[0]; if (file) handlePhoto(passer.id, file) }} />
+            {passer.photoName && <small className="admin-poster__hint">Selected photo: {passer.photoName}</small>}
           </div>
         </div>
-        {passer.photoUrl && <img src={passer.photoUrl} alt={`Original portrait for ${passer.name || `passer ${index + 1}`}`}
+        {passer.uniform && <label className="admin-poster__checkbox"><input type="checkbox" checked={Boolean(passer.useOriginal)}
+          onChange={event => updatePasser(passer.id, { useOriginal: event.target.checked,
+            photo: event.target.checked ? passer.original : passer.uniform })} />Use original photo (without uniform)</label>}
+        {passer.photo && <img src={passer.photo.src} alt={`Portrait for ${passer.name || `passer ${index + 1}`}`}
           className="admin-poster__passer-thumbnail" />}
         {photoStatus[passer.id] && <p className="admin-poster__hint" role="status">{photoStatus[passer.id]}</p>}
       </div>)}
@@ -291,7 +374,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
       {!canDownload && !artworkError && <p className="admin-poster__hint" role="status">
         Complete every passer's name, examination date and photo before downloading.
       </p>}
-      <p className="admin-poster__hint">Photos are used as uploaded. They stay on this device and no facial features are generated or edited.</p>
+      <p className="admin-poster__hint">Uniform processing runs on this device and preserves the uploaded face.</p>
     </aside>
   </div>
 }

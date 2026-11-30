@@ -2,7 +2,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 
 export type GroupPosterDraft = {
   month: string
-  passers: { id: number; name: string; trackId: string; date: string }[]
+  passers: { id: number; name: string; trackId: string; date: string; photoName?: string; useOriginal?: boolean }[]
 }
 
 export type GroupPosterPhotoChange = { id: number; file: Blob | null }

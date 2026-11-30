@@ -45,7 +45,7 @@ function canvasBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   })
 }
 
-export async function removePortraitBackground(file: File) {
+export async function removePortraitBackground(file: Blob) {
   if (!file.type.startsWith('image/')) throw new Error('Choose a JPEG, PNG or WebP portrait.')
   const image = await createImageBitmap(file)
   try {
