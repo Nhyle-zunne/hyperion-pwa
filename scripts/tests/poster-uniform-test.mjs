@@ -172,3 +172,20 @@ test('cutout intensity widens earlobe coverage or trims closer while keeping the
     assert.ok(outline.every(point => point.y <= jaw[10].y), 'the source neck stays outside the crop')
   }
 })
+
+test('group head sizing stays anchored to the chin and adds room above enlarged heads', async () => {
+  const { sizedUniformHead } = await import('../../src/lib/posterUniformRanks.mjs')
+  const chin = { x: 712, y: 525 }
+  assert.deepEqual(sizedUniformHead(chin, 25, 100), { scale: 1, x: 0, y: 0, topPadding: 0 })
+  const small = sizedUniformHead(chin, 25, 70)
+  const large = sizedUniformHead(chin, 25, 140)
+  assert.equal(small.scale, 0.7)
+  assert.equal(large.scale, 1.4)
+  for (const { scale, x, y, topPadding } of [small, large]) {
+    assert.ok(Math.abs(x + chin.x * scale - chin.x) < 0.001)
+    assert.ok(Math.abs(y + chin.y * scale - chin.y) < 0.001)
+    assert.ok(topPadding + y + 25 * scale >= 25)
+  }
+  assert.equal(small.topPadding, 0)
+  assert.ok(large.topPadding > 0)
+})

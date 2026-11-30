@@ -52,6 +52,15 @@ export function uniformHeadCrop(jaw, center, intensity = DEFAULT_HEAD_CUTOUT_INT
   return [{ x: left, y: 0 }, ...outline, { x: right, y: 0 }]
 }
 
+export function sizedUniformHead(chin, headTop, sizePercent) {
+  const scale = Number.isFinite(sizePercent) ? Math.max(70, Math.min(140, sizePercent)) / 100 : 1
+  const x = chin.x * (1 - scale)
+  const y = chin.y * (1 - scale)
+  // Keep the chin fixed to the collar and make room at the top for a larger head.
+  const topPadding = Math.max(0, Math.ceil(headTop * (1 - scale) - y))
+  return { scale, x, y, topPadding }
+}
+
 export function uniformCollarPlacement(chin, shirtScale, canvasWidth, shirtWidth) {
   const neckEnd = chin.y + 53
   // Leave a short visible preset neck between the adjustable face and collar.
