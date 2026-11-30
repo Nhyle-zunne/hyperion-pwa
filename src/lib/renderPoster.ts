@@ -166,8 +166,8 @@ function drawPortrait(ctx: CanvasRenderingContext2D, portrait: HTMLImageElement,
         headOriginY, image.naturalWidth * headScale, image.naturalHeight * headScale)
     }
 
-    // Keep moving neck skin BEHIND the stationary shirt. Pre-masking the neck
-    // would cease to match the collar whenever the head sliders change.
+    // The broad neck backing fills gaps behind the standing collar; the
+    // separately moving head image contains a tightly masked front neck seam.
     if (fixedUniform && data.uniformNeck) drawAdjustedHeadLayer(data.uniformNeck)
 
     if (blend.extension > 0) {

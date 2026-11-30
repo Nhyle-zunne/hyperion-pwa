@@ -51,7 +51,7 @@ export function posterPortraitPlacement(headWidth, zoom = 1, xOffset = 0, should
   const leftLimits = [{ edge: 862, reach: -headWidth / 2 }]
   const rightLimits = [{ edge: 1238, reach: headWidth / 2 }]
   if (shoulderBounds) {
-    leftLimits.push({ edge: 760, reach: shoulderBounds.left })
+    leftLimits.push({ edge: bodyBounds ? 812 : 760, reach: shoulderBounds.left })
     rightLimits.push({ edge: 1238, reach: shoulderBounds.right })
   }
   if (bodyBounds) {
@@ -60,6 +60,9 @@ export function posterPortraitPlacement(headWidth, zoom = 1, xOffset = 0, should
   }
 
   let scale = 236 * zoom / headWidth
+  // A rank uniform is unusually broad. Reserve a little horizontal space so
+  // the left board clears the exam heading and the right sleeve stays visible.
+  if (bodyBounds) scale = Math.min(scale, 0.44)
   for (const left of leftLimits) {
     for (const right of rightLimits) {
       const reach = right.reach - left.reach
