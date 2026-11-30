@@ -14,6 +14,7 @@ export type PosterContent = {
   company: string
   portrait: HTMLImageElement | null
   portraitFrame?: PortraitFrame
+  uniformHead?: HTMLImageElement | null
   scalePercent: number
   xOffsetPercent: number
   yOffsetPercent: number
@@ -128,14 +129,23 @@ function drawPortrait(ctx: CanvasRenderingContext2D, portrait: HTMLImageElement,
   let shoulderBottom = 0
   let leftFeatherStart = 700
   if (frame) {
-    const placement = posterPortraitPlacement(frame.headWidth, scale, xOffset, frame.shoulderBounds, frame.bodyBounds)
+    // The rank uniform is fixed; its prepared face is a separate layer that
+    // responds to the editor's scale and positioning controls in real time.
+    const fixedUniform = Boolean(data.uniformHead && frame.bodyBounds)
+    const placement = !frame.shoulderBounds && !frame.bodyBounds
+      // A regular cutout has no fixed shoulder boards to protect. Let all
+      // movement and size values work, even when the photo crosses text.
+      ? { scale: 236 * scale / frame.headWidth, headCenter: 1020 + xOffset, headTop: 283 }
+      : posterPortraitPlacement(frame.headWidth, fixedUniform ? 1 : scale,
+        fixedUniform ? 0 : xOffset, frame.shoulderBounds, frame.bodyBounds)
     const portraitScale = placement.scale
     const left = placement.headCenter - frame.headCenter * portraitScale
-    const headTop = placement.headTop + yOffset
+    const headTop = placement.headTop + (fixedUniform ? 0 : yOffset)
     shoulderBottom = headTop + frame.headWidth * portraitScale * 1.9
     const top = headTop - frame.top * portraitScale
     const width = portrait.naturalWidth * portraitScale
-    const blend = posterPortraitBlend(headTop, frame.headWidth * portraitScale, top + frame.bottom * portraitScale, yOffset)
+    const blend = posterPortraitBlend(headTop, frame.headWidth * portraitScale,
+      top + frame.bottom * portraitScale, fixedUniform ? 0 : yOffset)
     fadeStart = blend.fadeStart
     fadeEnd = blend.fadeEnd
     if (frame.bodyBounds) {
@@ -165,10 +175,20 @@ function drawPortrait(ctx: CanvasRenderingContext2D, portrait: HTMLImageElement,
     } else {
       layerCtx.drawImage(portrait, left, top, width, portrait.naturalHeight * portraitScale)
     }
+    if (fixedUniform && data.uniformHead) {
+      const headScale = portraitScale * scale
+      const headOriginY = frame.uniformChinY === undefined
+        ? headTop + yOffset - frame.top * headScale
+        : top + frame.uniformChinY * (portraitScale - headScale) + yOffset
+      layerCtx.drawImage(data.uniformHead,
+        placement.headCenter + xOffset - frame.headCenter * headScale,
+        headOriginY,
+        data.uniformHead.naturalWidth * headScale, data.uniformHead.naturalHeight * headScale)
+    }
   } else {
     const width = Math.min(506 * scale, 435 * Math.max(1, scale))
     const defaultCenter = Math.max(1020, 811 + Math.min(width, 435) / 2)
-    const center = Math.max(930, Math.min(1140, defaultCenter + xOffset))
+    const center = defaultCenter + xOffset
     const left = center - width / 2
     leftFeatherStart = Math.max(leftFeatherStart, left)
     const height = portrait.naturalHeight * width / portrait.naturalWidth

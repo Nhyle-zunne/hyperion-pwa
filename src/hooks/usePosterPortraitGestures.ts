@@ -4,6 +4,8 @@ const MOVE_X_LIMIT = 16
 const MOVE_Y_LIMIT = 13
 const MIN_ZOOM = 70
 const MAX_ZOOM = 140
+type MoveLimits = { x: number; y: number }
+const DEFAULT_MOVE_LIMITS: MoveLimits = { x: MOVE_X_LIMIT, y: MOVE_Y_LIMIT }
 
 type Point = { x: number; y: number }
 type Position = { scalePercent: number; xOffsetPercent: number; yOffsetPercent: number }
@@ -29,6 +31,7 @@ export function usePosterPortraitGestures(
   enabled: boolean,
   position: Position,
   setPosition: (position: Position) => void,
+  moveLimits: MoveLimits = DEFAULT_MOVE_LIMITS,
 ) {
   const [selected, setSelected] = useState(false)
   const active = enabled && selected
@@ -82,8 +85,8 @@ export function usePosterPortraitGestures(
     const { position: initial, center, distance } = start.current
     const { width, height } = event.currentTarget.getBoundingClientRect()
     update({
-      xOffsetPercent: clamp(Math.round(initial.xOffsetPercent + (current.center.x - center.x) / width * 100), -MOVE_X_LIMIT, MOVE_X_LIMIT),
-      yOffsetPercent: clamp(Math.round(initial.yOffsetPercent + (current.center.y - center.y) / height * 100), -MOVE_Y_LIMIT, MOVE_Y_LIMIT),
+      xOffsetPercent: clamp(Math.round(initial.xOffsetPercent + (current.center.x - center.x) / width * 100), -moveLimits.x, moveLimits.x),
+      yOffsetPercent: clamp(Math.round(initial.yOffsetPercent + (current.center.y - center.y) / height * 100), -moveLimits.y, moveLimits.y),
       scalePercent: distance > 0
         ? clamp(Math.round(initial.scalePercent * current.distance / distance), MIN_ZOOM, MAX_ZOOM)
         : initial.scalePercent,

@@ -41,6 +41,20 @@ test('the poster renders the track degree without an editor field and positions 
   assert.match(renderer, /posterOffsetFromPercent\(data\.yOffsetPercent, ART_SIZE\)/)
 })
 
+test('rank uniform editor exposes separate head positioning from ordinary whole-photo positioning', () => {
+  assert.match(editor, /headPosition/)
+  assert.match(editor, /photoPosition/)
+  assert.match(editor, /uniformHead,/)
+  assert.match(editor, /Head size/)
+  assert.match(editor, /Move head horizontally/)
+  assert.match(editor, /Move head vertically/)
+  assert.match(editor, /RESET HEAD POSITION/)
+  assert.match(editor, /min=\{uniformActive \? -4 : -16\}/)
+  assert.match(editor, /max=\{uniformActive \? 4 : 16\}/)
+  assert.match(editor, /max=\{uniformActive \? 3 : 13\}/)
+  assert.match(editor, /uniformActive \? HEAD_MOVE_LIMITS : PHOTO_MOVE_LIMITS/)
+})
+
 test('poster page escapes the narrow desktop screen cap and uses a responsive percentage layout', () => {
   assert.match(globalStyles, /:not\(\.admin-poster\)/)
   assert.match(posterStyles, /grid-template-columns:\s*minmax\(0,\s*40%\)\s+minmax\(0,\s*1fr\)/)

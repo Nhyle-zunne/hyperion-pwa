@@ -27,12 +27,14 @@ export function uniformHeadPlacement(frame) {
 
 export function uniformCollarPlacement(chin, shirtScale, canvasWidth, shirtWidth) {
   const neckEnd = chin.y + 53
-  const necklineTipY = 308
+  // The upright dress collar meets the jaw at its front rim, with the
+  // shirt fully covering the neck below it.
+  const necklineTipY = 145
   const left = Math.max(0, Math.min(chin.x - shirtWidth / 2, canvasWidth - shirtWidth))
-  return { left, top: neckEnd - necklineTipY * shirtScale, frontTop: chin.y + 6, neckEnd }
+  return { left, top: chin.y - necklineTipY * shirtScale, frontTop: chin.y, neckEnd }
 }
 
-// Measured in pixels on maritime-officer-uniform.webp. The local x axis runs
+// Measured in pixels on maritime-officer-dress-uniform.webp. The local x axis runs
 // from the sleeve toward the collar and the y axis crosses the fabric.
 const shoulderBoards = [
   { x: 174, y: 219, alongX: 227, alongY: -89, acrossX: 9, acrossY: 51 },

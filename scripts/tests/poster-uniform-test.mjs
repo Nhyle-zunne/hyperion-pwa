@@ -40,12 +40,12 @@ test('both photographed boards are drawn inside their respective shoulder outlin
   assert.deepEqual(placements[1].args, [photo, 0, 104, 480, 104, 0, 0, 240, 52])
 })
 
-test('collar follows the detected chin and closes over the front of the neck', () => {
+test('high standing collar meets the chin without leaving exposed neck skin', () => {
   for (const chin of [{ x: 682, y: 540 }, { x: 731, y: 672 }]) {
     const collar = uniformCollarPlacement(chin, 1.1, 1400, 1120)
     assert.equal(collar.left + 560, chin.x)
-    assert.equal(collar.top + 308 * 1.1, chin.y + 53)
-    assert.equal(collar.frontTop, chin.y + 6)
+    assert.equal(collar.top + 145 * 1.1, chin.y)
+    assert.equal(collar.frontTop, chin.y)
     assert.ok(collar.frontTop < collar.neckEnd)
   }
 })
