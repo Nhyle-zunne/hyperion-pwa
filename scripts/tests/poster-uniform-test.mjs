@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { getUniformBoardPhoto, uniformHeadPlacement, drawUniformInsignia, drawPresetUniformNeck, sampleUniformNeckTone, clearUniformNeckInset, uniformCollarPlacement } from '../../src/lib/posterUniformRanks.mjs'
+import { getUniformBoardPhoto, uniformHeadCrop, uniformHeadPlacement, drawUniformInsignia, drawPresetUniformNeck, sampleUniformNeckTone, clearUniformNeckInset, uniformCollarPlacement } from '../../src/lib/posterUniformRanks.mjs'
 
 test('every licensure track selects the correct uploaded shoulder board photo', () => {
   for (const [track, photo] of Object.entries({
@@ -124,4 +124,29 @@ test('the neck is baked into the fixed tunic, and only the head is movable', () 
   const source = readFileSync(new URL('../../src/lib/posterUniform.ts', import.meta.url), 'utf8')
   assert.match(source, /drawPresetUniformNeck\(shirtCtx, sampleUniformNeckTone\(headCtx, chin\)\)/)
   assert.doesNotMatch(source, /neckBlob|drawUniformNeckFront|drawUniformNeck\(/)
+})
+
+test('head crop keeps both earlobes and still trims below the chin', () => {
+  const left = [
+    [510,318],[510,345],[517,365],[525,388],[537,411],[558,444],
+    [581,478],[607,504],[638,525],[670,541],
+  ]
+  const right = left.slice().reverse().map(([x,y]) => [1400-x,y + 10])
+  const jaw = [...left,[700,548],...right].map(([x,y])=>({x,y}))
+  const crop = uniformHeadCrop(jaw,700)
+  const contains = (x,y) => {
+    let inside = false
+    for (let i=0,j=crop.length-1;i<crop.length;j=i++) {
+      const a = crop[i]
+      const b = crop[j]
+      if ((a.y>y)!==(b.y>y) && x < (b.x-a.x)*(y-a.y)/(b.y-a.y)+a.x) inside = !inside
+    }
+    return inside
+  }
+  assert.ok(contains(440,405), 'left earlobe is inside the clipping path')
+  assert.ok(contains(960,417), 'right earlobe is inside the clipping path')
+  assert.ok(contains(700,545), 'the chin remains inside')
+  assert.equal(contains(700,552), false, 'the uploaded neck is still outside')
+  assert.equal(contains(480,508), false, 'the source shirt at the jawline stays outside')
+  assert.equal(contains(920,508), false)
 })

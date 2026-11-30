@@ -1,6 +1,6 @@
 import type { PortraitFrame } from './posterAlpha.mjs'
 import { locatePortraitJaw } from './posterPortrait'
-import { clearUniformNeckInset, drawPresetUniformNeck, drawUniformInsignia, getUniformBoardPhoto, sampleUniformNeckTone, UNIFORM_BOARD_BOUNDS, uniformCollarPlacement, uniformHeadPlacement } from './posterUniformRanks.mjs'
+import { clearUniformNeckInset, drawPresetUniformNeck, drawUniformInsignia, getUniformBoardPhoto, sampleUniformNeckTone, UNIFORM_BOARD_BOUNDS, uniformCollarPlacement, uniformHeadCrop, uniformHeadPlacement } from './posterUniformRanks.mjs'
 
 const UNIFORM_URL = '/posters/maritime-officer-dress-uniform.webp'
 const CANVAS_WIDTH = 1400
@@ -36,20 +36,11 @@ function drawHead(
   ctx: CanvasRenderingContext2D, cutout: HTMLImageElement,
   placement: ReturnType<typeof uniformHeadPlacement>, jaw: { x: number; y: number }[],
 ) {
-  const chin = jaw[10]
-  const center = placement.headCenter
-  const hairMargin = 350
+  const [first, ...outline] = uniformHeadCrop(jaw, placement.headCenter)
   ctx.save()
   ctx.beginPath()
-  ctx.moveTo(center - hairMargin, 0)
-  ctx.lineTo(center - hairMargin, jaw[0].y - 30)
-  // Leave a small margin outside the landmarks. The cutout alpha still
-  // determines the hair and ear edges.
-  for (const point of jaw) {
-    ctx.lineTo(chin.x + (point.x - chin.x) * 1.08, point.y)
-  }
-  ctx.lineTo(center + hairMargin, jaw[jaw.length - 1].y - 30)
-  ctx.lineTo(center + hairMargin, 0)
+  ctx.moveTo(first.x, first.y)
+  for (const point of outline) ctx.lineTo(point.x, point.y)
   ctx.closePath()
   ctx.clip()
   ctx.drawImage(cutout, placement.left, placement.top,
