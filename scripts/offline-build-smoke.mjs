@@ -48,6 +48,7 @@ const requiredOfflineAssets = [
   'index.html',
   'manifest.webmanifest',
   'posters/group-maritime-background.webp',
+  'posters/maritime-officer-arms.webp',
   'posters/allura-latin.woff2',
   'install/ios/step-1.jpeg',
   'install/ios/step-6.jpeg'

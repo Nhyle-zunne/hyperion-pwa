@@ -113,3 +113,32 @@ test('renders sample-aligned typography and a large two-line track heading', () 
   assert.ok(wrappedName[1].y - wrappedName[0].y >= fontSize(wrappedName[0].font) * 0.85)
   assert.ok(degree.y - wrappedName[1].y >= 26)
 })
+
+test('a wider uniform portrait uses a nondegenerate right feather', t => {
+  const context = new Proxy({
+    measureText(text) {
+      const width = text.length * fontSize(this.font) * 0.4
+      return { width, actualBoundingBoxAscent: 50, actualBoundingBoxDescent: 8, actualBoundingBoxRight: width / 2 }
+    },
+    createLinearGradient(x1, y1, x2, y2) {
+      assert.ok(x1 !== x2 || y1 !== y2, 'a zero-length feather erases the portrait layer')
+      return { addColorStop() {} }
+    },
+  }, { get: (target, key) => target[key] ?? (() => {}) })
+  const canvas = { width: 0, height: 0, getContext: () => context }
+  const layer = { ...canvas }
+  const priorDocument = globalThis.document
+  globalThis.document = { createElement: () => layer }
+  t.after(() => { globalThis.document = priorDocument })
+
+  const result = renderPoster(canvas, { background: {}, closingMessage: { naturalWidth: 850, naturalHeight: 145 } }, {
+    track: POSTER_TRACKS[0], name: 'Sample Officer', date: '2026-11-30', school: 'Sample University', company: '',
+    portrait: { naturalWidth: 1400, naturalHeight: 1500 },
+    portraitFrame: {
+      top: 25, bottom: 1495, headCenter: 700, headWidth: 420,
+      shoulderBounds: { left: -410, right: 413 }, bodyBounds: { left: -560, right: 560 },
+    },
+    scalePercent: 100, xOffsetPercent: 0, yOffsetPercent: 0,
+  })
+  assert.equal(result, layer)
+})
