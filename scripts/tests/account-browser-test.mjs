@@ -11,9 +11,17 @@ const PWA_PURCHASES_PAUSED = true
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || chromium.executablePath(), args: ['--no-sandbox'] })
 try {
   const posterPage = await browser.newPage()
-  await posterPage.addInitScript(() => localStorage.setItem('fixture-admin', 'yes'))
+  await posterPage.addInitScript(() => {
+    localStorage.setItem('fixture-admin', 'yes')
+    const loadFont = document.fonts.load.bind(document.fonts)
+    document.fonts.load = (...args) => args[0].includes('Allura') ? new Promise(() => {}) : loadFont(...args)
+  })
   await posterPage.goto(process.env.HYPERION_RECOVERY_TEST_URL + '?section=group-poster')
   await posterPage.getByRole('tab', { name: 'Group' }).click()
+  await posterPage.waitForFunction(() => {
+    const canvas = document.querySelector('.admin-poster__group-canvas')
+    return canvas?.getContext('2d')?.getImageData(100, 100, 1, 1).data[3] === 255
+  }, null, { timeout: 6000 })
   const passerPanel = id => posterPage.locator(`#group-passer-panel-${id}`)
   const passerToggle = id => posterPage.locator(`#group-passer-toggle-${id}`)
   await posterPage.getByLabel('Licensure examination month').fill('2026-11')

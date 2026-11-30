@@ -13,8 +13,16 @@ export type GroupPosterArtwork = { background: HTMLImageElement; emblem: CanvasI
 function loadArtworkImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image()
-    image.onload = () => resolve(image)
-    image.onerror = () => reject(new Error('Could not load the Group poster artwork. Reopen this page and try again.'))
+    const fail = () => {
+      clearTimeout(timer)
+      reject(new Error('Could not load the group poster artwork.'))
+    }
+    const timer = window.setTimeout(fail, 15000)
+    image.onload = () => {
+      clearTimeout(timer)
+      resolve(image)
+    }
+    image.onerror = fail
     image.src = url
   })
 }
@@ -23,7 +31,6 @@ export async function loadGroupPosterArtwork(): Promise<GroupPosterArtwork> {
   const [background, logo] = await Promise.all([
     loadArtworkImage('/posters/group-maritime-background.webp'),
     loadArtworkImage('/logo.png'),
-    document.fonts.load('400 135px Allura').catch(() => []),
   ])
   const emblem = document.createElement('canvas')
   emblem.width = logo.naturalWidth
