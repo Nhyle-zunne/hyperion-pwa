@@ -14,7 +14,7 @@ type Cutout = { image: HTMLImageElement; frame: PortraitFrame }
 type EditablePasser = GroupPosterPasser & {
   id: number; photoName?: string; useOriginal?: boolean; cutoutIntensity?: number
   original: HTMLImageElement | null; cutout: Cutout | null
-  uniform: HTMLImageElement | null
+  uniform: HTMLImageElement | null; renderedCutoutIntensity?: number
 }
 
 async function decodePhoto(blob: Blob) {
@@ -258,14 +258,22 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
         }
         discardUniform(id)
         uniformUrls.current.set(id, uniform.src)
-        updatePasser(id, { uniform, photo: passer.useOriginal ? passer.original : uniform }, undefined, false)
+        updatePasser(id, { uniform, renderedCutoutIntensity: cutoutIntensity,
+          photo: passer.useOriginal ? passer.original : uniform }, undefined, false)
         report('Uniform and shoulder boards ready.')
         return
       }
     } catch {
-      if (isCurrent()) report(getPasser().original
-        ? 'Automatic uniform is unavailable. The selected portrait is still available.'
-        : 'Could not open the selected portrait. Try a PNG, JPEG or WebP image.')
+      if (isCurrent()) {
+        const passer = getPasser()
+        if (passer.uniform && passer.renderedCutoutIntensity !== passer.cutoutIntensity) {
+          report('Could not apply the cutout. Adjust it again or switch to the original photo before downloading.')
+        } else {
+          report(passer.original
+            ? 'Automatic uniform is unavailable. The selected portrait is still available.'
+            : 'Could not open the selected portrait. Try a PNG, JPEG or WebP image.')
+        }
+      }
     } finally {
       if (isCurrent()) {
         photoRequests.current.delete(id)
@@ -295,7 +303,9 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
 
   const allComplete = passers.every(passer =>
     passer.name.trim() && passer.photo && dateMatchesGroupPosterMonth(passer.date, month))
-  const canDownload = Boolean(artwork && allComplete && busyPhotos.length === 0 && !renderError)
+  const cutoutsReady = passers.every(passer =>
+    passer.useOriginal || !passer.uniform || passer.cutoutIntensity === passer.renderedCutoutIntensity)
+  const canDownload = Boolean(artwork && allComplete && cutoutsReady && busyPhotos.length === 0 && !renderError)
 
   if (!draftReady) return <p role="status">Loading group draft…</p>
 
@@ -381,7 +391,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
         onClick={() => { if (canvasRef.current) downloadPoster(canvasRef.current, `${month}-Proud-Passers`) }}>
         DOWNLOAD GROUP POSTER PNG
       </button>
-      {!canDownload && !artworkError && <p className="admin-poster__hint" role="status">
+      {!allComplete && !artworkError && <p className="admin-poster__hint" role="status">
         Complete every passer's name, examination date and photo before downloading.
       </p>}
       <p className="admin-poster__hint">Uniform processing runs on this device and preserves the uploaded face.</p>
