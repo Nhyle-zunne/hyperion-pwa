@@ -12,9 +12,10 @@ import { loadGroupPosterArtwork, renderGroupPoster, type GroupPosterArtwork, typ
 
 type Cutout = { image: HTMLImageElement; frame: PortraitFrame }
 type EditablePasser = GroupPosterPasser & {
-  id: number; photoName?: string; useOriginal?: boolean; cutoutIntensity?: number
+  id: number; photoName?: string; useOriginal?: boolean; cutoutIntensity?: number; headSizePercent?: number
   original: HTMLImageElement | null; cutout: Cutout | null
-  uniform: HTMLImageElement | null; renderedCutoutIntensity?: number
+  uniform: HTMLImageElement | null
+  renderedCutoutIntensity?: number; renderedHeadSizePercent?: number
 }
 
 async function decodePhoto(blob: Blob) {
@@ -38,9 +39,15 @@ function emptyPasser(id: number): EditablePasser {
   return { id, name: '', trackId: 'oic_nw', date: '', photo: null, original: null, cutout: null, uniform: null }
 }
 
+function headAdjustmentsAreRendered(passer: EditablePasser) {
+  return passer.cutoutIntensity === passer.renderedCutoutIntensity
+    && passer.headSizePercent === passer.renderedHeadSizePercent
+}
+
 export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string }) {
   const [editor, setEditor] = useState(() => ({ month: currentMonth(), passers: [emptyPasser(1)] }))
   const { month, passers } = editor
+  const [openPasserId, setOpenPasserId] = useState<number | null>(1)
   const editorRef = useRef(editor)
   const [draftReady, setDraftReady] = useState(false)
   const [draftStatus, setDraftStatus] = useState('')
@@ -99,6 +106,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
         nextIdRef.current = next.passers.reduce((id, passer) => Math.max(id, passer.id + 1), 2)
         editorRef.current = next
         setEditor(next)
+        setOpenPasserId(next.passers[0].id)
         setDraftStatus('Group draft restored on this device.')
         if (restored.some((passer, index) => stored.photos[index] && !passer.original)) {
           setDraftError('Some saved portraits could not be opened. Choose those photos again.')
@@ -148,7 +156,8 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
     setDraftStatus('Saving group draft…')
     void saveGroupPosterDraft(ownerId, {
       month: next.month,
-      passers: next.passers.map(({ id, name, trackId, date, photoName, useOriginal, cutoutIntensity }) => ({ id, name, trackId, date, photoName, useOriginal, cutoutIntensity })),
+      passers: next.passers.map(({ id, name, trackId, date, photoName, useOriginal, cutoutIntensity, headSizePercent }) =>
+        ({ id, name, trackId, date, photoName, useOriginal, cutoutIntensity, headSizePercent })),
     }, photos).then(() => {
       for (const change of photos) {
         if (pendingPhotos.current.get(change.id) === change) pendingPhotos.current.delete(change.id)
@@ -173,7 +182,10 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
 
   function addPasser() {
     const current = editorRef.current
-    updateDraft({ ...current, passers: [...current.passers, emptyPasser(nextIdRef.current++)] })
+    const passer = emptyPasser(nextIdRef.current++)
+    updateDraft({ ...current, passers: [...current.passers, passer] })
+    setOpenPasserId(passer.id)
+    requestAnimationFrame(() => document.getElementById(`group-passer-toggle-${passer.id}`)?.focus())
   }
 
   function movePasser(index: number, delta: number) {
@@ -194,7 +206,14 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
       if (url) URL.revokeObjectURL(url)
       urls.delete(id)
     }
-    updateDraft({ ...current, passers: current.passers.filter(passer => passer.id !== id) }, { id, file: null })
+    const index = current.passers.findIndex(passer => passer.id === id)
+    const remaining = current.passers.filter(passer => passer.id !== id)
+    updateDraft({ ...current, passers: remaining }, { id, file: null })
+    if (openPasserId === id) {
+      const nextId = remaining[Math.min(index, remaining.length - 1)].id
+      setOpenPasserId(nextId)
+      requestAnimationFrame(() => document.getElementById(`group-passer-toggle-${nextId}`)?.focus())
+    }
     setBusyPhotos(items => items.filter(item => item !== id))
     setPhotoStatus(status => {
       const next = { ...status }
@@ -225,7 +244,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
         originalUrls.current.set(id, original.src)
         discardUniform(id)
         updatePasser(id, {
-          original, photo: original, cutout: null, uniform: null, photoName: newFile.name, useOriginal: false, cutoutIntensity: DEFAULT_HEAD_CUTOUT_INTENSITY,
+          original, photo: original, cutout: null, uniform: null, photoName: newFile.name, useOriginal: false, cutoutIntensity: DEFAULT_HEAD_CUTOUT_INTENSITY, headSizePercent: 100,
         }, { id, file: newFile })
         if (previous) URL.revokeObjectURL(previous)
         // Show and save the selected source before loading the model or fitting clothing.
@@ -245,20 +264,21 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
       }
       if (!cutout) return
 
-      // Keep the latest rank and cutout on the same segmented portrait.
+      // Keep the latest rank and head adjustments on the same segmented portrait.
       while (isCurrent()) {
-        const { trackId, cutoutIntensity } = getPasser()
-        const { blob } = await composeUniformPortrait(cutout.image, cutout.frame, trackId, cutoutIntensity)
+        const { trackId, cutoutIntensity, headSizePercent } = getPasser()
+        const { blob } = await composeUniformPortrait(cutout.image, cutout.frame, trackId, cutoutIntensity, headSizePercent)
         if (!isCurrent()) return
         const uniform = await decodePhoto(blob)
         const passer = getPasser()
-        if (!isCurrent() || passer.trackId !== trackId || passer.cutoutIntensity !== cutoutIntensity) {
+        if (!isCurrent() || passer.trackId !== trackId || passer.cutoutIntensity !== cutoutIntensity
+          || passer.headSizePercent !== headSizePercent) {
           URL.revokeObjectURL(uniform.src)
           continue
         }
         discardUniform(id)
         uniformUrls.current.set(id, uniform.src)
-        updatePasser(id, { uniform, renderedCutoutIntensity: cutoutIntensity,
+        updatePasser(id, { uniform, renderedCutoutIntensity: cutoutIntensity, renderedHeadSizePercent: headSizePercent,
           photo: passer.useOriginal ? passer.original : uniform }, undefined, false)
         report('Uniform and shoulder boards ready.')
         return
@@ -266,8 +286,8 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
     } catch {
       if (isCurrent()) {
         const passer = getPasser()
-        if (passer.uniform && passer.renderedCutoutIntensity !== passer.cutoutIntensity) {
-          report('Could not apply the cutout. Adjust it again or switch to the original photo before downloading.')
+        if (passer.uniform && !headAdjustmentsAreRendered(passer)) {
+          report('Could not apply the head adjustment. Adjust it again or switch to the original photo before downloading.')
         } else {
           report(passer.original
             ? 'Automatic uniform is unavailable. The selected portrait is still available.'
@@ -288,8 +308,8 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
     if (passer.cutout && !photoRequests.current.has(passer.id)) void processPortrait(passer.id)
   }
 
-  function changeCutoutIntensity(passer: EditablePasser, cutoutIntensity: number) {
-    updatePasser(passer.id, { cutoutIntensity })
+  function changeHeadAdjustment(passer: EditablePasser, change: Pick<EditablePasser, 'cutoutIntensity' | 'headSizePercent'>) {
+    updatePasser(passer.id, change)
     if (!photoRequests.current.has(passer.id)) void processPortrait(passer.id)
   }
 
@@ -304,7 +324,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
   const allComplete = passers.every(passer =>
     passer.name.trim() && passer.photo && dateMatchesGroupPosterMonth(passer.date, month))
   const cutoutsReady = passers.every(passer =>
-    passer.useOriginal || !passer.uniform || passer.cutoutIntensity === passer.renderedCutoutIntensity)
+    passer.useOriginal || !passer.uniform || headAdjustmentsAreRendered(passer))
   const canDownload = Boolean(artwork && allComplete && cutoutsReady && busyPhotos.length === 0 && !renderError)
 
   if (!draftReady) return <p role="status">Loading group draft…</p>
@@ -325,8 +345,14 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
       </div>
 
       {passers.map((passer, index) => <div className="admin-poster__passer" key={passer.id}>
-        <div className="admin-poster__passer-heading">
-          <h3>Passer {index + 1}</h3>
+        <h3 className="admin-poster__passer-heading">
+          <button type="button" id={`group-passer-toggle-${passer.id}`} aria-expanded={openPasserId === passer.id} aria-controls={`group-passer-panel-${passer.id}`}
+            onClick={() => setOpenPasserId(openId => openId === passer.id ? null : passer.id)}>
+            <span>Passer {index + 1}{passer.name.trim() && ` · ${passer.name.trim()}`}</span>
+            <span aria-hidden="true">{openPasserId === passer.id ? '−' : '+'}</span>
+          </button>
+        </h3>
+        <div className="admin-poster__passer-panel" id={`group-passer-panel-${passer.id}`} hidden={openPasserId !== passer.id}>
           <div className="admin-poster__passer-actions">
             <button type="button" className="btn btn-outline" disabled={index === 0}
               aria-label={`Move up passer ${index + 1}`} onClick={() => movePasser(index, -1)}>Move up</button>
@@ -335,45 +361,52 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
             <button type="button" className="btn btn-outline" disabled={passers.length === 1}
               aria-label={`Remove passer ${index + 1}`} onClick={() => removePasser(passer.id)}>Remove passer</button>
           </div>
-        </div>
 
-        <div className="admin-poster__passer-fields">
-          <div>
-            <label htmlFor={`group-passer-name-${passer.id}`}>Full name</label>
-            <input id={`group-passer-name-${passer.id}`} value={passer.name} maxLength={120}
-              placeholder="e.g. Jeffrey Factor Hubilla" onChange={event => updatePasser(passer.id, { name: event.target.value })} />
+          <div className="admin-poster__passer-fields">
+            <div>
+              <label htmlFor={`group-passer-name-${passer.id}`}>Full name</label>
+              <input id={`group-passer-name-${passer.id}`} value={passer.name} maxLength={120}
+                placeholder="e.g. Jeffrey Factor Hubilla" onChange={event => updatePasser(passer.id, { name: event.target.value })} />
+            </div>
+            <div>
+              <label htmlFor={`group-passer-track-${passer.id}`}>Licensure track</label>
+              <select id={`group-passer-track-${passer.id}`} value={passer.trackId}
+                onChange={event => changeTrack(passer, event.target.value)}>
+                {POSTER_TRACKS.map(track => <option key={track.id} value={track.id}>{track.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor={`group-passer-date-${passer.id}`}>Examination date</label>
+              <input id={`group-passer-date-${passer.id}`} type="date" value={passer.date}
+                onChange={event => updatePasser(passer.id, { date: event.target.value })} />
+              {passer.date && !dateMatchesGroupPosterMonth(passer.date, month)
+                && <small className="admin-poster__error">Choose a valid date in the selected month.</small>}
+            </div>
+            <div>
+              <label htmlFor={`group-passer-photo-${passer.id}`}>Upload portrait</label>
+              <input id={`group-passer-photo-${passer.id}`} type="file" accept="image/png,image/jpeg,image/webp"
+                onClick={event => { event.currentTarget.value = '' }}
+                onChange={event => { const file = event.target.files?.[0]; if (file) handlePhoto(passer.id, file) }} />
+              {passer.photoName && <small className="admin-poster__hint">Selected photo: {passer.photoName}</small>}
+            </div>
           </div>
-          <div>
-            <label htmlFor={`group-passer-track-${passer.id}`}>Licensure track</label>
-            <select id={`group-passer-track-${passer.id}`} value={passer.trackId}
-              onChange={event => changeTrack(passer, event.target.value)}>
-              {POSTER_TRACKS.map(track => <option key={track.id} value={track.id}>{track.label}</option>)}
-            </select>
-          </div>
-          <div>
-            <label htmlFor={`group-passer-date-${passer.id}`}>Examination date</label>
-            <input id={`group-passer-date-${passer.id}`} type="date" value={passer.date}
-              onChange={event => updatePasser(passer.id, { date: event.target.value })} />
-            {passer.date && !dateMatchesGroupPosterMonth(passer.date, month)
-              && <small className="admin-poster__error">Choose a valid date in the selected month.</small>}
-          </div>
-          <div>
-            <label htmlFor={`group-passer-photo-${passer.id}`}>Upload portrait</label>
-            <input id={`group-passer-photo-${passer.id}`} type="file" accept="image/png,image/jpeg,image/webp"
-              onClick={event => { event.currentTarget.value = '' }}
-              onChange={event => { const file = event.target.files?.[0]; if (file) handlePhoto(passer.id, file) }} />
-            {passer.photoName && <small className="admin-poster__hint">Selected photo: {passer.photoName}</small>}
-          </div>
+          {passer.uniform && <label className="admin-poster__checkbox"><input type="checkbox" checked={Boolean(passer.useOriginal)}
+            onChange={event => updatePasser(passer.id, { useOriginal: event.target.checked,
+              photo: event.target.checked ? passer.original : passer.uniform })} />Use original photo (without uniform)</label>}
+          {passer.uniform && !passer.useOriginal && <>
+            <div className="admin-poster__sliders">
+              <label htmlFor={`group-passer-head-size-${passer.id}`}>Head size <output aria-hidden="true">{passer.headSizePercent ?? 100}%</output></label>
+              <input id={`group-passer-head-size-${passer.id}`} type="range" min="70" max="140" step="1" value={passer.headSizePercent ?? 100}
+                onChange={event => changeHeadAdjustment(passer, { headSizePercent: Number(event.target.value) })} />
+            </div>
+            <HeadCutoutIntensity id={`group-passer-cutout-${passer.id}`}
+              value={passer.cutoutIntensity ?? DEFAULT_HEAD_CUTOUT_INTENSITY}
+              onChange={value => changeHeadAdjustment(passer, { cutoutIntensity: value })} />
+          </>}
+          {passer.photo && <img src={passer.photo.src} alt={`Portrait for ${passer.name || `passer ${index + 1}`}`}
+            className="admin-poster__passer-thumbnail" />}
+          {photoStatus[passer.id] && <p className="admin-poster__hint" role="status">{photoStatus[passer.id]}</p>}
         </div>
-        {passer.uniform && <label className="admin-poster__checkbox"><input type="checkbox" checked={Boolean(passer.useOriginal)}
-          onChange={event => updatePasser(passer.id, { useOriginal: event.target.checked,
-            photo: event.target.checked ? passer.original : passer.uniform })} />Use original photo (without uniform)</label>}
-        {passer.uniform && !passer.useOriginal && <HeadCutoutIntensity id={`group-passer-cutout-${passer.id}`}
-          value={passer.cutoutIntensity ?? DEFAULT_HEAD_CUTOUT_INTENSITY}
-          onChange={value => changeCutoutIntensity(passer, value)} />}
-        {passer.photo && <img src={passer.photo.src} alt={`Portrait for ${passer.name || `passer ${index + 1}`}`}
-          className="admin-poster__passer-thumbnail" />}
-        {photoStatus[passer.id] && <p className="admin-poster__hint" role="status">{photoStatus[passer.id]}</p>}
       </div>)}
 
       <button className="btn btn-outline admin-poster__add-passer" type="button" onClick={addPasser}>Add passer</button>

@@ -1,6 +1,6 @@
 import type { PortraitFrame } from './posterAlpha.mjs'
 import { locatePortraitJaw } from './posterPortrait'
-import { clearUniformNeckInset, DEFAULT_HEAD_CUTOUT_INTENSITY, drawPresetUniformNeck, drawUniformInsignia, getUniformBoardPhoto, sampleUniformNeckTone, UNIFORM_BOARD_BOUNDS, uniformCollarPlacement, uniformHeadCrop, uniformHeadPlacement } from './posterUniformRanks.mjs'
+import { clearUniformNeckInset, DEFAULT_HEAD_CUTOUT_INTENSITY, drawPresetUniformNeck, drawUniformInsignia, getUniformBoardPhoto, sampleUniformNeckTone, sizedUniformHead, UNIFORM_BOARD_BOUNDS, uniformCollarPlacement, uniformHeadCrop, uniformHeadPlacement } from './posterUniformRanks.mjs'
 
 const UNIFORM_URL = '/posters/maritime-officer-dress-uniform.webp'
 const CANVAS_WIDTH = 1400
@@ -49,7 +49,7 @@ function drawHead(
 }
 
 export async function composeUniformPortrait(
-  cutout: HTMLImageElement, frame: PortraitFrame, trackId: string, intensity = DEFAULT_HEAD_CUTOUT_INTENSITY,
+  cutout: HTMLImageElement, frame: PortraitFrame, trackId: string, intensity = DEFAULT_HEAD_CUTOUT_INTENSITY, headSizePercent = 100,
 ) {
   const [uniform, boardPhoto, sourceJaw] = await Promise.all([
     loadUniformImage(UNIFORM_URL),
@@ -61,9 +61,10 @@ export async function composeUniformPortrait(
     y: placement.top + point.y * placement.scale,
   }))
   const chin = jaw[10]
+  const { scale, x, y, topPadding } = sizedUniformHead(chin, placement.headTop, headSizePercent)
   const canvas = document.createElement('canvas')
   canvas.width = CANVAS_WIDTH
-  canvas.height = CANVAS_HEIGHT
+  canvas.height = CANVAS_HEIGHT + topPadding
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('Canvas is unavailable for portrait processing.')
 
@@ -91,9 +92,9 @@ export async function composeUniformPortrait(
   drawPresetUniformNeck(shirtCtx, sampleUniformNeckTone(headCtx, chin))
   shirtCtx.restore()
 
-  ctx.drawImage(shirt, 0, 0)
+  ctx.drawImage(shirt, 0, topPadding)
   // The face remains independent; the preset neck cannot move over insignia.
-  ctx.drawImage(headLayer, 0, 0)
+  ctx.drawImage(headLayer, x, y + topPadding, CANVAS_WIDTH * scale, CANVAS_HEIGHT * scale)
 
   return {
     blob: await canvasBlob(canvas),
