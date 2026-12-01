@@ -161,18 +161,12 @@ function groupTrackLabel(trackId: string) {
 function drawCandidateCard(ctx: CanvasRenderingContext2D, passer: GroupPosterPasser, card: GroupPosterCard) {
   const { x, y, width, height, photo } = card
   const center = x + width / 2
-  const inset = photo.x - x
   const infoY = photo.y + photo.height
   const infoHeight = y + height - infoY
   drawCardFrame(ctx, card)
 
-  ctx.fillStyle = '#faf9f6'
-  ctx.fillRect(photo.x, y + inset, photo.width, photo.y - y - inset)
   ctx.fillStyle = '#fff'
   ctx.fillRect(photo.x, photo.y, photo.width, photo.height)
-  centeredText(ctx, 'CONGRATULATIONS!', center, y + width * 0.116,
-    width * 0.092, photo.width - inset, goldGradient(ctx, y + inset, photo.y),
-    'Arial Narrow, Arial, sans-serif', 'italic 900', '#422206')
   if (passer.photo) drawSquarePhoto(ctx, passer.photo, photo, passer.photo === passer.uniform)
   else centeredText(ctx, 'UPLOAD PHOTO', center, photo.y + photo.height * 0.51, Math.min(36, width * 0.065), photo.width, '#6f7c91')
 

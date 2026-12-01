@@ -13,9 +13,11 @@ import { loadGroupPosterArtwork, renderGroupPoster, type GroupPosterArtwork, typ
 type Cutout = { image: HTMLImageElement; frame: PortraitFrame }
 type EditablePasser = GroupPosterPasser & {
   id: number; photoName?: string; useOriginal?: boolean; cutoutIntensity?: number; headSizePercent?: number
+  xOffsetPercent?: number; yOffsetPercent?: number
   original: HTMLImageElement | null; cutout: Cutout | null
   uniform: HTMLImageElement | null
   renderedCutoutIntensity?: number; renderedHeadSizePercent?: number
+  renderedXOffsetPercent?: number; renderedYOffsetPercent?: number
 }
 
 async function decodePhoto(blob: Blob) {
@@ -36,12 +38,14 @@ function currentMonth() {
 }
 
 function emptyPasser(id: number): EditablePasser {
-  return { id, name: '', trackId: 'oic_nw', date: '', photo: null, original: null, cutout: null, uniform: null }
+  return { id, name: '', trackId: 'oic_nw', date: '', photo: null, original: null, cutout: null, uniform: null, xOffsetPercent: 0, yOffsetPercent: 0 }
 }
 
 function headAdjustmentsAreRendered(passer: EditablePasser) {
   return passer.cutoutIntensity === passer.renderedCutoutIntensity
     && passer.headSizePercent === passer.renderedHeadSizePercent
+    && (passer.xOffsetPercent ?? 0) === passer.renderedXOffsetPercent
+    && (passer.yOffsetPercent ?? 0) === passer.renderedYOffsetPercent
 }
 
 export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string }) {
@@ -164,8 +168,8 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
     setDraftStatus('Saving group draft…')
     void saveGroupPosterDraft(ownerId, {
       month: next.month,
-      passers: next.passers.map(({ id, name, trackId, date, photoName, useOriginal, cutoutIntensity, headSizePercent }) =>
-        ({ id, name, trackId, date, photoName, useOriginal, cutoutIntensity, headSizePercent })),
+      passers: next.passers.map(({ id, name, trackId, date, photoName, useOriginal, cutoutIntensity, headSizePercent, xOffsetPercent, yOffsetPercent }) =>
+        ({ id, name, trackId, date, photoName, useOriginal, cutoutIntensity, headSizePercent, xOffsetPercent, yOffsetPercent })),
     }, photos).then(() => {
       for (const change of photos) {
         if (pendingPhotos.current.get(change.id) === change) pendingPhotos.current.delete(change.id)
@@ -252,7 +256,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
         originalUrls.current.set(id, original.src)
         discardUniform(id)
         updatePasser(id, {
-          original, photo: original, cutout: null, uniform: null, photoName: newFile.name, useOriginal: false, cutoutIntensity: DEFAULT_HEAD_CUTOUT_INTENSITY, headSizePercent: 100,
+          original, photo: original, cutout: null, uniform: null, photoName: newFile.name, useOriginal: false, cutoutIntensity: DEFAULT_HEAD_CUTOUT_INTENSITY, headSizePercent: 100, xOffsetPercent: 0, yOffsetPercent: 0,
         }, { id, file: newFile })
         if (previous) URL.revokeObjectURL(previous)
         // Show and save the selected source before loading the model or fitting clothing.
@@ -278,19 +282,22 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
 
       // Keep the latest rank and head adjustments on the same segmented portrait.
       while (isCurrent()) {
-        const { trackId, cutoutIntensity, headSizePercent } = getPasser()
-        const { blob } = await composeUniformPortrait(cutout.image, cutout.frame, trackId, cutoutIntensity, headSizePercent)
+        const { trackId, cutoutIntensity, headSizePercent, xOffsetPercent, yOffsetPercent } = getPasser()
+        const { blob } = await composeUniformPortrait(cutout.image, cutout.frame, trackId, cutoutIntensity, headSizePercent,
+          xOffsetPercent ?? 0, yOffsetPercent ?? 0)
         if (!isCurrent()) return
         const uniform = await decodePhoto(blob)
         const passer = getPasser()
         if (!isCurrent() || passer.trackId !== trackId || passer.cutoutIntensity !== cutoutIntensity
-          || passer.headSizePercent !== headSizePercent) {
+          || passer.headSizePercent !== headSizePercent || passer.xOffsetPercent !== xOffsetPercent
+          || passer.yOffsetPercent !== yOffsetPercent) {
           URL.revokeObjectURL(uniform.src)
           continue
         }
         discardUniform(id)
         uniformUrls.current.set(id, uniform.src)
         updatePasser(id, { uniform, renderedCutoutIntensity: cutoutIntensity, renderedHeadSizePercent: headSizePercent,
+          renderedXOffsetPercent: xOffsetPercent ?? 0, renderedYOffsetPercent: yOffsetPercent ?? 0,
           photo: passer.useOriginal ? passer.original : uniform }, undefined, false)
         report('Uniform and shoulder boards ready.')
         return
@@ -320,7 +327,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
     if (passer.cutout && !photoRequests.current.has(passer.id)) void processPortrait(passer.id)
   }
 
-  function changeHeadAdjustment(passer: EditablePasser, change: Pick<EditablePasser, 'cutoutIntensity' | 'headSizePercent'>) {
+  function changeHeadAdjustment(passer: EditablePasser, change: Pick<EditablePasser, 'cutoutIntensity' | 'headSizePercent' | 'xOffsetPercent' | 'yOffsetPercent'>) {
     updatePasser(passer.id, change)
     if (!photoRequests.current.has(passer.id)) void processPortrait(passer.id)
   }
@@ -423,6 +430,14 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
               <label htmlFor={`group-passer-head-size-${passer.id}`}>Head size <output aria-hidden="true">{passer.headSizePercent ?? 100}%</output></label>
               <input id={`group-passer-head-size-${passer.id}`} type="range" min="70" max="140" step="1" value={passer.headSizePercent ?? 100}
                 onChange={event => changeHeadAdjustment(passer, { headSizePercent: Number(event.target.value) })} />
+              <label htmlFor={`group-passer-head-x-${passer.id}`}>Move head horizontally <output>{(passer.xOffsetPercent ?? 0) > 0 ? '+' : ''}{passer.xOffsetPercent ?? 0}%</output></label>
+              <input id={`group-passer-head-x-${passer.id}`} type="range" min="-2" max="2" step="1" value={passer.xOffsetPercent ?? 0}
+                onChange={event => changeHeadAdjustment(passer, { xOffsetPercent: Number(event.target.value) })} />
+              <label htmlFor={`group-passer-head-y-${passer.id}`}>Move head vertically <output>{(passer.yOffsetPercent ?? 0) > 0 ? '+' : ''}{passer.yOffsetPercent ?? 0}%</output></label>
+              <input id={`group-passer-head-y-${passer.id}`} type="range" min="-2" max="1" step="1" value={passer.yOffsetPercent ?? 0}
+                onChange={event => changeHeadAdjustment(passer, { yOffsetPercent: Number(event.target.value) })} />
+              <button type="button" className="btn btn-outline" onClick={() => changeHeadAdjustment(passer,
+                { headSizePercent: 100, xOffsetPercent: 0, yOffsetPercent: 0 })}>RESET HEAD POSITION</button>
             </div>
             <HeadCutoutIntensity id={`group-passer-cutout-${passer.id}`}
               value={passer.cutoutIntensity ?? DEFAULT_HEAD_CUTOUT_INTENSITY}

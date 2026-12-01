@@ -42,6 +42,16 @@ test('eight passers keep four equal cards per row', () => {
   assert.deepEqual([layoutGroupPoster(8).columns, layoutGroupPoster(8).rows], [4, 2])
 })
 
+test('group card photographs use the former congratulation strip, while leaving room for details', () => {
+  for (const count of [1, 8, 10, 40]) {
+    for (const card of layoutGroupPoster(count).cards) {
+      const inset = card.photo.x - card.x
+      assert.ok(Math.abs(card.photo.y - card.y - inset) < 0.00001)
+      assert.ok(card.photo.y + card.photo.height < card.y + card.height)
+    }
+  }
+})
+
 test('larger groups add columns instead of extending the poster', () => {
   assert.ok(layoutGroupPoster(40).columns > layoutGroupPoster(11).columns)
   assert.ok(layoutGroupPoster(80).columns >= layoutGroupPoster(40).columns)
