@@ -3,6 +3,7 @@ import CookieConsent from './components/CookieConsent'
 import AdminOnlineSection from './components/AdminOnlineSection'
 import AccountTrackCategoryPrompt from './components/AccountTrackCategoryPrompt'
 import { savedQuestionsReturnPath } from './lib/savedQuestionSets'
+import { resolveTrackRouteSelection } from './lib/trackRouteSelection.mjs'
 import type { Question } from './types/question'
 import QuestionBookmarkButton from './components/QuestionBookmarkButton'
 import QuestionMasteryButton from './components/QuestionMasteryButton'
@@ -532,9 +533,9 @@ export default function App() {
   // Direct URLs must obey the same access rule as the track-hub buttons.
   const isPracticeSetup = location.pathname === '/practice/competences' || location.pathname === '/practice'
   const setupParams = new URLSearchParams(location.search)
-  const setupTrackKeyRaw = setupParams.get('track') || 'oic_nw'
-  const setupTrackKey = quickScanKeys[setupTrackKeyRaw] ? setupTrackKeyRaw : 'oic_nw'
-  const setupTrack = quickScanKeys[setupTrackKey]
+  const { key: setupTrackKey, track: setupTrack } = resolveTrackRouteSelection(
+    setupParams.get('track'), quickScanKeys, 'oic_nw'
+  )
   const setupMode = setupParams.get('mode') || ''
   const isExplicitFreeReviewerSetup = setupParams.get('free') === '1' && setupMode !== 'drill'
   // The unscoped Mistakes Notebook aggregates every licensed track and has its
