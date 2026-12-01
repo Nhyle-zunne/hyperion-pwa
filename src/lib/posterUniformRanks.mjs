@@ -52,12 +52,15 @@ export function uniformHeadCrop(jaw, center, intensity = DEFAULT_HEAD_CUTOUT_INT
   return [{ x: left, y: 0 }, ...outline, { x: right, y: 0 }]
 }
 
-export function sizedUniformHead(chin, headTop, sizePercent) {
+export function sizedUniformHead(chin, headTop, sizePercent, xOffsetPercent = 0, yOffsetPercent = 0) {
   const scale = Number.isFinite(sizePercent) ? Math.max(70, Math.min(140, sizePercent)) / 100 : 1
-  const x = chin.x * (1 - scale)
-  const y = chin.y * (1 - scale)
+  const baseX = chin.x * (1 - scale)
+  const baseY = chin.y * (1 - scale)
   // Keep the chin fixed to the collar and make room at the top for a larger head.
-  const topPadding = Math.max(0, Math.ceil(headTop * (1 - scale) - y))
+  const topPadding = Math.max(0, Math.ceil(headTop * (1 - scale) - baseY))
+  // Same percentage limits as the Individual editor; the dress uniform stays fixed.
+  const x = baseX + Math.max(-2, Math.min(2, Number.isFinite(xOffsetPercent) ? xOffsetPercent : 0)) * 14
+  const y = baseY + Math.max(-2, Math.min(1, Number.isFinite(yOffsetPercent) ? yOffsetPercent : 0)) * 14
   return { scale, x, y, topPadding }
 }
 
