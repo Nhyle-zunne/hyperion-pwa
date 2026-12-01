@@ -1,3 +1,4 @@
+import { adminAccess, configuredAdminEmails } from '../_shared/adminAccess.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -35,10 +36,9 @@ function isMissingGooglePlayEntitlementsTable(error: unknown): boolean {
   const message = candidate.message.toLowerCase()
   return message.includes('google_play_entitlements') && message.includes('schema cache')
 }
-function profileIsAdmin(user: AuthUser, adminEmails: Set<string>): boolean {
-  const email = (user.email || '').toLowerCase()
+function profileIsAdmin(user: AuthUser, adminEmails: readonly string[]): boolean {
   const metadata = user.app_metadata || {}
-  return adminEmails.has(email) || metadata.role === 'admin' || metadata.is_admin === true
+  return adminAccess(user, adminEmails) !== 'none' || metadata.role === 'admin' || metadata.is_admin === true
 }
 
 Deno.serve(async req => {
@@ -61,8 +61,7 @@ Deno.serve(async req => {
     // The scheduled caller sends a JSON body; a missing body means normal processing.
   }
 
-  const adminEmails = new Set((Deno.env.get('ADMIN_EMAILS') || '')
-    .split(',').map(value => value.trim().toLowerCase()).filter(Boolean))
+  const adminEmails = configuredAdminEmails(Deno.env.get('ADMIN_EMAILS'))
   const now = Date.now()
 
   let totalUsers = 0

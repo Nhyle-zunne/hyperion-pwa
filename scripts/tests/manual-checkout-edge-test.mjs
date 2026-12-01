@@ -1,3 +1,4 @@
+import * as adminPolicy from '../../supabase/functions/_shared/adminAccess.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
@@ -52,7 +53,7 @@ function fixture(file, email='buyer@example.invalid', initialClaimStatus='awaiti
   }
   const env = { SUPABASE_URL:'http://fixture.invalid',SUPABASE_ANON_KEY:'anon-key',SUPABASE_SERVICE_ROLE_KEY:'service-key',ADMIN_EMAILS:'admin@example.invalid' }
   vm.runInNewContext(compile(file),{
-    exports:{},require:name => { assert.equal(name,'npm:@supabase/supabase-js@2'); return {createClient} },
+    exports:{},require:name => { if (name.endsWith('/adminAccess.ts')) return adminPolicy; assert.equal(name,'npm:@supabase/supabase-js@2'); return {createClient} },
     Deno:{serve:fn=>{handler=fn},env:{get:name=>env[name]}},Response,Request,Headers,console,
   })
   const send = async (body,authenticated=true) => {
@@ -101,7 +102,7 @@ function adminListFixture(metadata, identityName) {
     }
   const env = { SUPABASE_URL: 'http://fixture.invalid', SUPABASE_ANON_KEY: 'anon-key', SUPABASE_SERVICE_ROLE_KEY: 'service-key', ADMIN_EMAILS: 'admin@example.invalid' }
   vm.runInNewContext(compile('admin-payment-review'), {
-    exports: {}, require: name => { assert.equal(name, 'npm:@supabase/supabase-js@2'); return { createClient } },
+    exports: {}, require: name => { if (name.endsWith('/adminAccess.ts')) return adminPolicy; assert.equal(name, 'npm:@supabase/supabase-js@2'); return { createClient } },
     Deno: { serve: fn => { handler = fn }, env: { get: name => env[name] } }, Response, Request, Headers, console,
   })
   return async action => {

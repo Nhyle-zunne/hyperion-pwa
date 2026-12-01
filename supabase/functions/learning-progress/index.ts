@@ -1,3 +1,4 @@
+import { adminAccess, configuredAdminEmails, type AdminIdentity } from '../_shared/adminAccess.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import { loadActivePaidEntitlements } from '../_shared/activePaidEntitlements.ts'
 
@@ -447,10 +448,9 @@ async function sanitizeSnapshot(
 
 async function loadAllowedTracks(
   admin: any,
-  user: { id: string; email?: string }
+  user: AdminIdentity
 ): Promise<Set<TrackId>> {
-  const adminEmails = (Deno.env.get('ADMIN_EMAILS') || '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean)
-  if (user.email && adminEmails.includes(user.email.toLowerCase())) return new Set(TRACKS)
+  if (adminAccess(user, configuredAdminEmails(Deno.env.get('ADMIN_EMAILS'))) !== 'none') return new Set(TRACKS)
 
   // Read current grants from both PayMongo/admin and Google Play in one
   // server-only query. An expired or revoked track never authorizes reading
@@ -460,9 +460,8 @@ async function loadAllowedTracks(
 }
 
 /** Historical ownership permits backup, not opening or studying expired paid content. */
-async function loadStorageTracks(admin: any, user: { id: string; email?: string }): Promise<Set<TrackId>> {
-  const adminEmails = (Deno.env.get('ADMIN_EMAILS') || '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean)
-  if (user.email && adminEmails.includes(user.email.toLowerCase())) return new Set(TRACKS)
+async function loadStorageTracks(admin: any, user: AdminIdentity): Promise<Set<TrackId>> {
+  if (adminAccess(user, configuredAdminEmails(Deno.env.get('ADMIN_EMAILS'))) !== 'none') return new Set(TRACKS)
 
   // A private SECURITY INVOKER RPC performs the exact same historical union
   // in one indexed SQL statement / HTTP request, rather than two PostgREST

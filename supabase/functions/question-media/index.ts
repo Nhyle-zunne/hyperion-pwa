@@ -1,7 +1,8 @@
+import { adminAccess, configuredAdminEmails } from '../_shared/adminAccess.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 import {
   BUCKET, MAX_IMAGE_BYTES, mediaObjectPath, validMime, validTrack,
-  imageSignatureMatches, sha256, activePaidTrackRows, isConfiguredQuestionBankAdmin
+  imageSignatureMatches, sha256, activePaidTrackRows
 } from './policy.ts'
 
 const allowedOrigins = new Set([
@@ -24,9 +25,6 @@ function json(req: Request, data: unknown, status = 200) {
     status,
     headers: { ...cors(req), 'Content-Type': 'application/json', 'Cache-Control': 'no-store, private' }
   })
-}
-function validAdminEmail(email: string | undefined): boolean {
-  return isConfiguredQuestionBankAdmin(email, Deno.env.get('ADMIN_EMAILS') || '')
 }
 async function readVerifiedObject(admin: any, path: string, mime: string, expectedSha: string): Promise<Uint8Array | null> {
   const { data, error } = await admin.storage.from(BUCKET).download(path)
@@ -55,7 +53,7 @@ Deno.serve(async (req: Request) => {
   if (authError || !user?.id) return json(req, { error: 'Sign-in expired.' }, 401)
 
   const admin = createClient(url, service, { auth: { persistSession: false } })
-  const isAdmin = validAdminEmail(user.email)
+  const isAdmin = adminAccess(user, configuredAdminEmails(Deno.env.get('ADMIN_EMAILS'))) !== 'none'
 
   if (req.method === 'GET') {
     const target = new URL(req.url)

@@ -59,6 +59,7 @@ jobs:
           node --experimental-strip-types --test scripts/tests/render-poster-test.mjs
           node scripts/tests/order-history-requests-test.mjs
           node scripts/tests/admin-license-payload-test.mjs
+          node --test scripts/tests/admin-appointments.test.mjs
           node --test scripts/tests/account-track-category-test.mjs
           node scripts/tests/admin-lifetime-sql-test.mjs
           node scripts/tests/retire-legacy-paymongo-schedule.test.mjs

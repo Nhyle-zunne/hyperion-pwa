@@ -1,3 +1,4 @@
+import { adminAccess, configuredAdminEmails } from '../_shared/adminAccess.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
 type LicenseTerm = 'week' | 'month' | 'year'
@@ -46,8 +47,9 @@ Deno.serve(async req => {
   const client = createClient(url, anon, { global: { headers: { Authorization: auth } }, auth: { persistSession: false } })
   const { data: { user }, error: authError } = await client.auth.getUser()
   if (authError || !user?.email) return json({ error: 'Please sign in again.' }, 401)
-  const allowed = (Deno.env.get('ADMIN_EMAILS') || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean)
-  if (!allowed.includes(user.email.toLowerCase())) return json({ error: 'Admin access denied.' }, 403)
+  const configuredEmails = configuredAdminEmails(Deno.env.get('ADMIN_EMAILS'))
+  const access = adminAccess(user, configuredEmails)
+  if (access === 'none') return json({ error: 'Admin access denied.' }, 403)
   let body: { action?: string; orderId?: string; claimId?: string; decision?: string; adminNote?: string; instructions?: string; enabled?: unknown }
   try { body = await req.json() } catch { return json({ error: 'Invalid request.' }, 400) }
   if (body.action === 'check-admin') return json({ isAdmin: true })

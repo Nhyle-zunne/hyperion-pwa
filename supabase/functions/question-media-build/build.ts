@@ -1,5 +1,6 @@
+import { adminAccess, configuredAdminEmails, type AdminIdentity } from '../_shared/adminAccess.ts'
 import { deriveKeyBytes } from '../_shared/bankCodec.ts'
-import { mediaObjectPath, imageSignatureMatches, sha256, isConfiguredQuestionBankAdmin, MAX_IMAGE_BYTES, type ImageTrack, type ImageMime } from '../question-media/policy.ts'
+import { mediaObjectPath, imageSignatureMatches, sha256, MAX_IMAGE_BYTES, type ImageTrack, type ImageMime } from '../question-media/policy.ts'
 export const MAX_BUILD_BYTES = 10 * 1024 * 1024
 export type BuildImage = { track: ImageTrack; sha256: string; mime: ImageMime }
 export type BuildAsset = BuildImage & { path: string; ciphertext: string }
@@ -15,10 +16,10 @@ export function validateBuildImages(body: unknown): BuildImage[] {
   return images
 }
 export async function authorizeBuild(authorization: string | null, mode: string | null, allowedEmails: string,
-  getUser: () => Promise<{ id?: string; email?: string } | null>, fetcher: typeof fetch): Promise<boolean> {
+  getUser: () => Promise<AdminIdentity | null>, fetcher: typeof fetch): Promise<boolean> {
   if (!authorization || !/^Bearer \S+$/.test(authorization)) return false
   if (mode === null) {
-    try { const user = await getUser(); return !!user?.id && isConfiguredQuestionBankAdmin(user.email, allowedEmails) } catch { return false }
+    try { const user = await getUser(); return adminAccess(user, configuredAdminEmails(allowedEmails)) !== 'none' } catch { return false }
   }
   if (mode !== 'github') return false
   try {

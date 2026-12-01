@@ -1,7 +1,8 @@
 import { assert, assertEquals } from 'jsr:@std/assert@1'
+import { adminAccess, configuredAdminEmails } from '../functions/_shared/adminAccess.ts'
 import {
   MAX_IMAGE_BYTES, mediaObjectPath, imageSignatureMatches,
-  validTrack, activePaidTrackRows, sha256, isConfiguredQuestionBankAdmin
+  validTrack, activePaidTrackRows, sha256
 } from '../functions/question-media/policy.ts'
 
 const digest = 'a'.repeat(64)
@@ -51,11 +52,11 @@ Deno.test('license authorization is specific to authenticated owner, track, expi
 })
 
 Deno.test('private media upload accepts the same administrator email list syntax as question banks', () => {
-  const valid = 'Admin@example.com; admin2@example.org, admin3@example.net\nother@example.com'
+  const valid = configuredAdminEmails('Admin@example.com; admin2@example.org, admin3@example.net\nother@example.com')
   for (const email of ['admin@example.com','ADMIN2@example.org','admin3@example.net','other@example.com']) {
-    assert(isConfiguredQuestionBankAdmin(email, valid))
+    assertEquals(adminAccess({ id: user, email }, valid), 'configured')
   }
-  assert(!isConfiguredQuestionBankAdmin('unknown@example.com', valid))
-  assert(!isConfiguredQuestionBankAdmin(undefined, valid))
-  assert(!isConfiguredQuestionBankAdmin('admin@example.com', ''))
+  assertEquals(adminAccess({ id: user, email: 'unknown@example.com' }, valid), 'none')
+  assertEquals(adminAccess({ id: user }, valid), 'none')
+  assertEquals(adminAccess({ id: user, email: 'admin@example.com' }, []), 'none')
 })

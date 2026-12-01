@@ -1,3 +1,4 @@
+import * as adminPolicy from '../../supabase/functions/_shared/adminAccess.ts'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
@@ -39,6 +40,7 @@ function setup() {
     console,
     require: (name) => {
       if (name === 'npm:@supabase/supabase-js@2') return { createClient: (_url, key) => key === 'fixture' ? admin : admin }
+      if (name.endsWith('/adminAccess.ts')) return adminPolicy
       if (name.endsWith('/activePaidEntitlements.ts')) return { loadActivePaidEntitlements: async () => [] }
       throw new Error('Unexpected import ' + name)
     },
