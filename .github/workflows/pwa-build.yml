@@ -65,6 +65,7 @@ jobs:
           node scripts/tests/question-mastery-identity-test.mjs
           node scripts/tests/paymongo-verification-test.mjs
           node scripts/tests/production-auth-build-test.mjs
+          node --test scripts/tests/external-browser-gate.test.mjs
           node --test scripts/tests/account-license-overview.test.mjs
           node scripts/generate-worker-bank-codec.mjs --check
           node scripts/tests/github-release-source-test.mjs
