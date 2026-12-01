@@ -2,9 +2,9 @@ import {chromium} from 'playwright'
 import assert from 'node:assert/strict'
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',args:['--no-sandbox']})
 try {
- const page=await browser.newPage({viewport:{width:1191,height:800}}),calls=[];let configured=true,failValidation=false,failPublishOnce=true
+ const page=await browser.newPage({viewport:{width:1191,height:800}}),calls=[];let configured=true,failValidation=false,failPublishOnce=true,holdValidation=false
  const editorCsv = [
-  'No.,Question,A,B,C,D,Correct Answer,Explanation,HYPERION_STATUS',
+  'No.,Question,A,B,C,D,Correct Answer,,HYPERION_STATUS',
   '1,Active sample?,Port,Starboard,Ahead,Astern,A,,ACTIVE',
   '2,Retired sample?,Port,Starboard,Ahead,Astern,B,,RETIRED'
  ].join('\n')
@@ -25,6 +25,17 @@ try {
    {path:'engine_ew/ew_c1.csv.enc',ordinal:2,questionText:'Retired sample?',track:'ENGINE_OIC_EW',competenceId:'C1',part:null,isRetired:true}
   ],truncated:false,nextCursor:null,bankRevision:'2'.repeat(40)}
   if(body.action==='validate'){
+   if(holdValidation) return
+   if(body.expectedHead){
+    assert.match(body.files[0].content,/Correct Answer,Explanation,HYPERION_STATUS/)
+    assert.match(body.files[0].content,/1,Active sample\?,Port,Starboard,Ahead,Astern,A,,RETIRED/)
+    const previous={questionText:'Active sample?',options:['Port','Starboard','Ahead','Astern'],correctAnswerIndex:0}
+    result={preview:{requestId:body.requestId,baseHead:body.expectedHead,validationId:'a'.repeat(64),
+     files:[{path:body.files[0].path,questionCount:2,previousCount:2,changed:1,appended:0,
+      corrections:[{number:1,before:previous,after:{...previous,isRetired:true}}]}]}}
+    await route.fulfill({json:result})
+    return
+   }
    if(failValidation){await route.fulfill({status:400,json:{error:'Reordered questions are not allowed.'}});return}
    result={preview:{requestId:body.requestId,baseHead:'1'.repeat(40),validationId:'a'.repeat(64),files:[{path:body.files[0].path,questionCount:3,previousCount:2,changed:1,appended:1,corrections:[{number:1,before:{questionText:'Before correction?',options:['Port','Starboard'],correctAnswerIndex:0},after:{questionText:'After correction?',options:['Port','Starboard'],correctAnswerIndex:1}}]}]}}
   }
@@ -96,6 +107,33 @@ try {
  assert.equal(await page.locator('.admin-qb-question-form.is-retired').count(),0,'Unretiring the draft removes the warning immediately')
  assert.equal(await page.locator('.admin-qb-question-form .admin-qb-retired-chip').count(),0)
  assert.equal(calls.filter(call=>call.action==='publish').length,2,'Retirement styling must not publish changes automatically')
+ await page.getByRole('button',{name:'Discard changes',exact:true}).click()
+ await localActive.click()
+ await page.getByRole('checkbox',{name:'Retired (exclude from new study sessions)'}).check()
+ await page.getByRole('button',{name:'Add edited files to publish queue'}).click()
+ const validate=page.getByRole('button',{name:'VALIDATE BATCH',exact:true})
+ await page.evaluate(() => {
+   const nativeTimeout = AbortSignal.timeout.bind(AbortSignal)
+   let shorten = true
+   AbortSignal.timeout = ms => {
+     if (ms !== 40_000 || !shorten) return nativeTimeout(ms)
+     shorten = false
+     return nativeTimeout(300)
+   }
+ })
+ holdValidation=true
+ await validate.click()
+ await page.locator('.admin-qb-footer').locator('..').getByRole('status').getByText(/Validation timed out/).waitFor()
+ assert.equal(await validate.isEnabled(),true)
+ assert.equal(calls.filter(call=>call.action==='publish').length,2)
+ holdValidation=false
+ await validate.click()
+ await page.getByRole('region',{name:'Validated question-bank changes'}).getByText(/2 questions/).click()
+ await page.getByText('Retired from new sessions',{exact:true}).waitFor()
+ assert.equal(calls.filter(call=>call.action==='publish').length,2,'The validation retry does not publish')
+ await publish.click()
+ await page.getByRole('status').getByText(/Published directly to the Android/).waitFor()
+ assert.equal(calls.filter(call=>call.action==='publish').length,3)
  assert.deepEqual(externalRequests,[],'Publisher fixture must never contact production')
  console.log('PASS: mapped GitHub upload, validation preview with answer corrections, explicit publish, commit link, missing-secret guard and validation failure preservation.')
 }finally{await browser.close()}

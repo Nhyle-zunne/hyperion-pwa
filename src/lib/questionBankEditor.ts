@@ -1,5 +1,5 @@
-import { parseCsvText } from './csvParser'
-import { hasQuestionPrompt, parseQuestionImageRefsFromCsv, serializeQuestionImageRefs, QUESTION_MEDIA_COLUMN, type QuestionImageRef } from './questionMedia'
+import { parseCsvText } from './csvParser.ts'
+import { hasQuestionPrompt, parseQuestionImageRefsFromCsv, serializeQuestionImageRefs, QUESTION_MEDIA_COLUMN, type QuestionImageRef } from './questionMedia.ts'
 
 /**
  * Editing changes the original CSV cell in-place. Never delete, sort, or
@@ -149,9 +149,11 @@ export function editBankQuestion(bank: EditableBank, ordinal: number, edit: Ques
   const numericAnswer = bank.format === 'gmdss' && /^[1-6]$/.test((row[answerColumn] || '').trim())
   row[answerColumn] = numericAnswer ? String(edit.correctAnswerIndex + 1) : 'ABCDEF'[edit.correctAnswerIndex]
   row[explanationColumn] = edit.explanation
+  const header = rows[bank.headerIndex]
+  // Legacy standard banks can store explanations in column eight without naming it.
+  if (bank.format === 'standard' && !header[7]?.trim()) header[7] = 'Explanation'
   let statusIndex = bank.statusIndex
   if (statusIndex < 0) {
-    const header = rows[bank.headerIndex]
     statusIndex = Math.max(bank.format === 'gmdss' ? 12 : 8, ...rows.map(item => item.length))
     while (header.length <= statusIndex) header.push('')
     header[statusIndex] = RETIREMENT_COLUMN
@@ -159,7 +161,6 @@ export function editBankQuestion(bank: EditableBank, ordinal: number, edit: Ques
   while (row.length <= statusIndex) row.push('')
   row[statusIndex] = edit.retired ? 'RETIRED' : 'ACTIVE'
   if (edit.imageAttachments !== undefined) {
-    const header = rows[bank.headerIndex]
     let mediaIndex = header.findIndex(cell => cell.trim().toUpperCase() === QUESTION_MEDIA_COLUMN)
     if (mediaIndex < 0 && edit.imageAttachments.length) {
       mediaIndex = Math.max(bank.format === 'gmdss' ? 12 : 8, ...rows.map(item => item.length))

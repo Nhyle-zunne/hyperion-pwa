@@ -68,6 +68,13 @@ assert.doesNotThrow(()=>validateQuestionChanges(gmdssPath,gmdssBefore,gmdssBefor
 assert.doesNotThrow(()=>validateQuestionChanges(gmdssPath,gmdssBefore,gmdssHeader+',HYPERION_MEDIA\n'+gmdssRow+','))
 
 const c1='deck/oic_nw_c1.csv.enc'
+const legacyLayout = 'No,Question,A,B,C,D,Ans,,HYPERION_STATUS'
+for (const suffix of [',HYPERION_STATUS', ',Explanation', ',Unknown metadata']) {
+  const ambiguous = legacyLayout + suffix + '\n1,Q?,One,Two,Three,Four,A,Reason,RETIRED,extra'
+  assert.throws(() => reconcileC1Explanations(ambiguous, ambiguous, c1), /layout|column/i,
+    'An unnamed explanation does not allow duplicate or unknown columns')
+}
+
 const header='No,Question,A,B,C,D,Ans,Explanation'
 const row=(number,question,answer,explanation,options=['North','South','East','West'])=>
   [number,question,...options,answer,explanation].map(value=>String(value).includes(',')?'"'+String(value).replace(/"/g,'""')+'"':value).join(',')

@@ -448,10 +448,13 @@ export default function AdminQuestionBankScreen() {
     }
     setBusy(true)
     setIsError(false)
+    setMessage('')
+    const validationTimeout = preview ? undefined : AbortSignal.timeout(40_000)
     try {
       const files = await Promise.all(todo.map(async item => ({ path: item.targetPath, format: isEncryptedCsv(item.file) ? 'encrypted' : 'csv', content: isEncryptedCsv(item.file) ? bytesToBase64(new Uint8Array(await item.file.arrayBuffer())) : await item.file.text() })))
       if (!preview) {
-        const result = await call({ action: 'validate', requestId: crypto.randomUUID(), expectedHead: editorSources[0]?.baseHead, files })
+        const result = await call({ action: 'validate', requestId: crypto.randomUUID(), expectedHead: editorSources[0]?.baseHead, files }, validationTimeout)
+        if (!Array.isArray(result?.preview?.files)) throw new Error('The publishing service returned no validation preview. Please retry.')
         setPreview(result.preview)
         setMessage('Validation passed. Review the changes below, then publish this batch to GitHub.')
       } else {
@@ -468,7 +471,9 @@ export default function AdminQuestionBankScreen() {
     } catch (reason) {
       setIsError(true)
       if ((reason as { status?: number } | null)?.status === 409) setPreview(null)
-      setMessage(reason instanceof Error ? reason.message : 'GitHub publication failed.')
+      setMessage(validationTimeout?.aborted
+        ? 'Validation timed out. Your changes are still queued. Select Validate Batch to retry.'
+        : reason instanceof Error ? reason.message : 'GitHub publication failed.')
       setQueue(old => old.map(item => item.status === 'publishing' ? { ...item, status: 'ready' } : item))
     } finally { setBusy(false) }
   }
@@ -485,7 +490,7 @@ export default function AdminQuestionBankScreen() {
     <h1 className="page-title" style={{ textAlign: 'left' }}>Question Bank Update</h1>
     <p className="subtitle" style={{ textAlign: 'left' }}>Edit questions or upload CSV files. Changes stay in the queue until you validate and publish.</p>
     {publisherReady === false && !loading && <div role="status" style={card}>Publishing needs the GITHUB_BANK_WRITE_TOKEN secret in Cloudflare. Your bank remains available for study.</div>}
-    {message && <div role="status" aria-live="polite" style={{ ...card, borderColor: isError ? 'var(--danger, #dc2626)' : 'var(--success, #15803d)' }}>{message}</div>}
+    {message && !queue.length && <div role="status" aria-live="polite" style={{ ...card, borderColor: isError ? 'var(--danger, #dc2626)' : 'var(--success, #15803d)' }}>{message}</div>}
     <p style={secondaryText}>Files publish directly to <a href="https://github.com/Nhyle-zunne/hyperion-reviewer/tree/main/app/src/main/assets/questions" target="_blank" rel="noopener noreferrer">the shared Android question folder on GitHub</a>. Upload up to 10 files per release.</p>
 
     <section style={card} aria-label="Edit or retire questions directly">
@@ -741,6 +746,9 @@ export default function AdminQuestionBankScreen() {
         </details>)}
       </section>}
       {publishedLink && <p><a href={publishedLink} target="_blank" rel="noopener noreferrer">View the published GitHub commit</a></p>}
+      {!!queue.length && message && <p role="status" aria-live="polite" style={{
+        ...secondaryText, color: isError ? 'var(--danger, #dc2626)' : 'var(--text)',
+      }}>{message}</p>}
       {!!queue.length && <div className="admin-qb-footer">
         <p style={{ ...secondaryText, margin: 0 }}>Up to 10 files publish together as one verified GitHub release. Raw CSV limit: 700 KB; encrypted CSV limit: 1 MiB; combined files limit: 8 MiB.</p>
         <button type="button" className="btn btn-primary" disabled={busy || loading || !publisherReady || !hasUnpublishedFiles}
