@@ -430,4 +430,4 @@ function questionsForDelivery(path: string, text: string, freeOnly: boolean, inc
   const content = freeOnly ? freeCsvSample(path, text) : { text };
   return toSearchQuestions(path, content.text, includeCanonicalIds ? content : undefined);
 }
-export { SOURCE_ASSETS, decryptToText, sampleFreeCsv, toSearchQuestions, questionsForDelivery, trackForPath, sourceInfo, deriveKeyBytes, validQuestionCount, validStandardRows, QUESTION_COUNT_ALGORITHM_VERSION };
+export { SOURCE_ASSETS, decryptToText, sampleFreeCsv, toSearchQuestions, questionsForDelivery, trackForPath, sourceInfo, deriveKeyBytes, validQuestionCount, validStandardRows, validGmdss, headerIndex, QUESTION_COUNT_ALGORITHM_VERSION };

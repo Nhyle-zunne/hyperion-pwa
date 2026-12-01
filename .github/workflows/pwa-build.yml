@@ -85,6 +85,10 @@ jobs:
           HYPERION_TEST_BANK=deck/oic_nw_c12.csv.enc node scripts/tests/github-publisher-transaction-test.mjs
           HYPERION_TEST_BANK=deck/oic_nw_c13.csv.enc node scripts/tests/github-publisher-transaction-test.mjs
           HYPERION_TEST_BANK=deck/oic_nw_c17.csv.enc node scripts/tests/github-publisher-transaction-test.mjs
+          HYPERION_TEST_BANK=deck_mgt/dm_c1.csv.enc node scripts/tests/github-publisher-transaction-test.mjs
+          HYPERION_TEST_BANK=engine_ew/ew_c1.csv.enc node scripts/tests/github-publisher-transaction-test.mjs
+          HYPERION_TEST_BANK=engine_mgt/em_c1.csv.enc node scripts/tests/github-publisher-transaction-test.mjs
+          HYPERION_TEST_BANK=gmdss/c1_part1.csv.enc node scripts/tests/github-publisher-transaction-test.mjs
           node scripts/tests/question-media-build.test.ts
           node scripts/tests/question-media-bundler.test.ts
           node scripts/tests/question-media-delivery.test.ts

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { validateGithubBatch, publishGithubBatch } from '../../worker/githubBankPublisher.ts'
 import { createBankWorker } from '../../worker/index.ts'
 import { editBankQuestion, readEditableBank } from '../../src/lib/questionBankEditor.ts'
-import { decryptToText, deriveKeyBytes, toSearchQuestions } from '../../supabase/functions/_shared/bankCodec.ts'
+import { decryptToText, deriveKeyBytes, sourceInfo, toSearchQuestions } from '../../supabase/functions/_shared/bankCodec.ts'
 import { GITHUB_BANK_ROOT, GITHUB_BANK_MANIFEST, GITHUB_BANK_RELEASE, GITHUB_BANK_FILES, githubAssetPath } from '../../supabase/functions/_shared/githubBankSource.ts'
 const manifest=JSON.parse(await readFile('supabase/functions/_shared/github-bank-manifest.json','utf8'))
 const path=process.env.HYPERION_TEST_BANK || 'deck/oic_nw_c1.csv.enc'
@@ -14,15 +14,23 @@ const malformedRowsByPath = {
  'deck/oic_nw_c12.csv.enc': '57,Legacy question?,Fragment one,Fragment two,Fragment three,Retain onboard,Shifted non-key,Shifted eighth cell,Other option,A\n',
 }
 const malformedRows = malformedRowsByPath[path] ?? ''
+const gmdss = path.startsWith('gmdss/')
+const track = sourceInfo(path).track
+const radioHeader = 'Question,Type,Option1,Option2,Option3,Option4,Option5,Option6,Explanation,Answer,Point,Section'
 const originalHeader=path==='deck/oic_nw_c1.csv.enc' ? 'No,Question,A,B,C,D,Ans' : 'No,Question,A,B,C,D,Ans,Explanation'
-const text=originalHeader+'\n1,First synthetic question?,Port,Starboard,Ahead,Astern,A,Existing answer rationale one\n2,Second synthetic question?,Port,Starboard,Ahead,Astern,A,Existing answer rationale two\n'+malformedRows
+const text=gmdss ? [radioHeader,
+ 'First synthetic question?,Choice,Port,Starboard,Ahead,Astern,North,South,Existing answer rationale one,F,1,General',
+ 'Second synthetic question?,Choice,Port,Starboard,Ahead,Astern,North,South,Existing answer rationale two,A,1,General'
+].join('\n') : originalHeader+'\n1,First synthetic question?,Port,Starboard,Ahead,Astern,A,Existing answer rationale one\n2,Second synthetic question?,Port,Starboard,Ahead,Astern,A,Existing answer rationale two\n'+malformedRows
 const iv=crypto.getRandomValues(new Uint8Array(12)), key=await crypto.subtle.importKey('raw',deriveKeyBytes(),'AES-GCM',false,['encrypt','decrypt']), encrypted=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(text)))
 const original=new Uint8Array(12+encrypted.length);original.set(iv);original.set(encrypted,12)
 const hash=async value=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',typeof value==='string'?new TextEncoder().encode(value):value))].map(x=>x.toString(16).padStart(2,'0')).join('')
 Object.assign(manifest.files.find(file=>file.path===path),{bytes:original.length,sha256:await hash(original)})
 const initialPointer={version:1,revision:'0'.repeat(40),manifestSha256:await hash(JSON.stringify(manifest)),publishedAt:'2026-11-03T00:00:00Z',publicationId:'fixture-initial',inputDigest:'f'.repeat(64)}
 const appendSlot = path === 'deck/oic_nw_c3.csv.enc' ? 429 : 118
-const next='No,Question,A,B,C,D,Ans,Explanation\n1,First synthetic question?,Port,Starboard,Ahead,Astern,A,\n2,Second synthetic question?,Port,Starboard,Ahead,Astern,A,\n'+malformedRows+appendSlot+',Publisher synthetic append question?,Port,Starboard,Ahead,Astern,A,\n'
+const next=gmdss ? text.replace(/Existing answer rationale (?:one|two)/g, '') +
+ '\nPublisher synthetic append question?,Choice,Port,Starboard,Ahead,Astern,North,South,,E,1,General'
+ : 'No,Question,A,B,C,D,Ans,Explanation\n1,First synthetic question?,Port,Starboard,Ahead,Astern,A,\n2,Second synthetic question?,Port,Starboard,Ahead,Astern,A,\n'+malformedRows+appendSlot+',Publisher synthetic append question?,Port,Starboard,Ahead,Astern,A,\n'
 const input={requestId:'synthetic-publish-123',files:[{path,format:'csv',content:next}]}
 function repository({race=false,lostResponse=false,unselectedCorrupt=false}={}){
  let bankEntries=[], blobContents=[], head='1'.repeat(40),posts=0,sourceReads=0,stagedManifest='',pointer=null,blobBytes=null,treeCalls=0,commitCalls=0,admin=true
@@ -37,12 +45,12 @@ function repository({race=false,lostResponse=false,unselectedCorrupt=false}={}){
   if(method==='GET'&&p.startsWith('git/trees/'))return Response.json({truncated:false,tree:[...GITHUB_BANK_FILES.map(file=>({path:`${GITHUB_BANK_ROOT}/${githubAssetPath(file.path)}`,type:'blob',mode:'100644',sha:(unselectedCorrupt&&p.includes('2'.repeat(40))&&file.path==='engine_ew/ew_c2.csv.enc'?'f':'8').repeat(40)})),{path:`${GITHUB_BANK_ROOT}/${GITHUB_BANK_MANIFEST}`,type:'blob',mode:'100644',sha:'9'.repeat(40)}]})
   if(method==='GET'&&p===`contents/${GITHUB_BANK_ROOT}/${GITHUB_BANK_MANIFEST}`)return new Response(head==='b'.repeat(40)?stagedManifest:JSON.stringify(manifest))
   if(method==='GET'&&p===`contents/${GITHUB_BANK_ROOT}/${GITHUB_BANK_RELEASE}`)return Response.json(head==='b'.repeat(40)&&pointer?pointer:initialPointer)
-  if(method==='GET'&&p===`contents/${GITHUB_BANK_ROOT}/${path}`)return new Response(original)
+  if(method==='GET'&&p===`contents/${GITHUB_BANK_ROOT}/${githubAssetPath(path)}`)return new Response(original)
   if(method!=='GET')posts++
   if(p==='git/blobs'){blobContents.push(body.content);assert.equal(body.encoding,'base64');blobBytes=Buffer.from(body.content,'base64');return Response.json({sha:'3'.repeat(40)})}
   if(p==='git/trees'){
    treeCalls++
-   if(treeCalls===1){bankEntries=body.tree;assert.equal(body.base_tree,'2'.repeat(40));stagedManifest=body.tree.find(x=>x.path.endsWith('/'+GITHUB_BANK_MANIFEST)).content;assert.equal(body.tree[0].path,`${GITHUB_BANK_ROOT}/${path}`)}
+   if(treeCalls===1){bankEntries=body.tree;assert.equal(body.base_tree,'2'.repeat(40));stagedManifest=body.tree.find(x=>x.path.endsWith('/'+GITHUB_BANK_MANIFEST)).content;assert.equal(body.tree[0].path,`${GITHUB_BANK_ROOT}/${githubAssetPath(path)}`)}
    else pointer=JSON.parse(body.tree[0].content)
    return Response.json({sha:(treeCalls===1?'4':'5').repeat(40)})
   }
@@ -104,7 +112,7 @@ const imageRef={sha256:await hash(png),mime:'image/png',placement:'question',alt
 const mediaCell='"'+JSON.stringify([imageRef]).replaceAll('"','""')+'"'
 const imageCsv=next.trim().split('\n').map((row,index)=>{
  const cells=row.split(',')
- cells.splice(8,0,index===0?'HYPERION_MEDIA':index===1?mediaCell:'')
+ cells.splice(gmdss ? 12 : 8,0,index===0?'HYPERION_MEDIA':index===1?mediaCell:'')
  return cells.join(',')
 }).join('\n')
 const imageInput={...input,requestId:'synthetic-with-images',files:[{path,format:'csv',content:imageCsv}]}
@@ -114,10 +122,10 @@ const imagePublish={...imageInput,expectedHead:imagePreview.baseHead,validationI
 await assert.rejects(()=>publishGithubBatch(imagePublish,imageRepo.fetcher,'synthetic-server-token'),/bundled/)
 assert.equal(imageRepo.posts,0)
 let bundles=0
-const bundle=async refs=>{bundles++;assert.deepEqual(refs,[{track:'DECK_OIC_NW',sha256:imageRef.sha256,mime:imageRef.mime}]);return (await buildMediaAssets(refs,async()=>new Blob([png]))).assets}
+const bundle=async refs=>{bundles++;assert.deepEqual(refs,[{track,sha256:imageRef.sha256,mime:imageRef.mime}]);return (await buildMediaAssets(refs,async()=>new Blob([png]))).assets}
 const imageResult=await publishGithubBatch(imagePublish,imageRepo.fetcher,'synthetic-server-token',bundle)
 assert.equal(bundles,1)
-assert.ok(imageRepo.bankEntries.some(entry=>entry.path===`app/src/main/assets/question-media/DECK_OIC_NW/${imageRef.sha256}.png.enc`&&entry.sha==='3'.repeat(40)&&entry.content===undefined))
+assert.ok(imageRepo.bankEntries.some(entry=>entry.path===`app/src/main/assets/question-media/${track}/${imageRef.sha256}.png.enc`&&entry.sha==='3'.repeat(40)&&entry.content===undefined))
 const imageBytes=Buffer.from(imageRepo.blobContents[1],'base64')
 assert.equal(imageBytes.length,png.length+28)
 assert.deepEqual(new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:imageBytes.subarray(0,12)},key,imageBytes.subarray(12))),png)

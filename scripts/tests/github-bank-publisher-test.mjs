@@ -227,3 +227,34 @@ const c12Upload = c12Before.replace('Shifted eighth cell', '')
 const c12Result = reconcileC1Explanations(c12Before, c12Upload, c12)
 assert.equal(c12Result.preserved, 0)
 assert.equal(c12Result.text, c12Upload, 'C12 must not treat a shifted distractor as an explanation')
+
+// GMDSS stores six choices before the explanation and answer.
+const reconciliationGmdssPath = 'gmdss/c1_part1.csv.enc'
+const reconciliationGmdssHeader = 'Question,Type,Option1,Option2,Option3,Option4,Option5,Option6,Explanation,Answer,Point,Section'
+const gmdssRows = [
+  'Radio check?,Choice,One,Two,Three,Four,Five,Six,Radio rationale,F,1,General',
+  'Call priority?,Choice,One,Two,Three,Four,Five,Six,Priority rationale,E,1,General',
+  'Channel use?,Choice,One,Two,Three,Four,Five,Six,Channel rationale,D,1,General',
+]
+const gmdssOld = [reconciliationGmdssHeader, ...gmdssRows].join('\n')
+const gmdssUpload = [reconciliationGmdssHeader,
+  gmdssRows[0].replace('Radio rationale', ''),
+  gmdssRows[1].replace(',Five,', ',New fifth choice,'),
+  gmdssRows[2].replace('Channel rationale,D', 'New rationale,E'),
+].join('\n')
+const gmdssResult = reconcileC1Explanations(gmdssOld, gmdssUpload, reconciliationGmdssPath)
+assert.deepEqual([gmdssResult.preserved, gmdssResult.cleared], [1, 1])
+assert.deepEqual(toSearchQuestions(reconciliationGmdssPath, gmdssResult.text).map(q => [q.explanation, q.correctAnswerIndex]),
+  [['Radio rationale', 5], ['', 4], ['New rationale', 4]])
+const gmdssMissingExplanation = [reconciliationGmdssHeader.replace(',Explanation', ''),
+  ...gmdssRows.map(row => row.replace(/,[^,]+ rationale,/, ','))].join('\n')
+const gmdssRestored = reconcileC1Explanations(gmdssOld, gmdssMissingExplanation, reconciliationGmdssPath)
+assert.equal(gmdssRestored.preserved, 3)
+assert.deepEqual(toSearchQuestions(reconciliationGmdssPath, gmdssRestored.text), toSearchQuestions(reconciliationGmdssPath, gmdssOld))
+
+const flattened = gmdssRows.map(row => row.split(',').slice(0, 10).join(',')).join(',')
+const flattenedUpload = flattened.replace('Radio rationale', '')
+const flattenedResult = reconcileC1Explanations(flattened, flattenedUpload, reconciliationGmdssPath)
+assert.equal(flattenedResult.text, flattened)
+assert.equal(flattenedResult.preserved, 1)
+console.log('PASS: GMDSS explanation protection covers six choices, changed answers, omitted columns and flattened uploads.')
