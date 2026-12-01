@@ -39,9 +39,15 @@ export function reconcileQuestionExplanations(before: string, uploaded: string, 
     const headerIndex = found < 0 ? 0 : found
     const header = rows[headerIndex] || []
     const marker = (header[7] || '').trim().toUpperCase()
-    const metadataFirst = marker === 'HYPERION_MEDIA' || marker === 'HYPERION_STATUS'
-    if ((header.length > 7 && marker !== 'EXPLANATION' && !metadataFirst)
-        || header.slice(8).some(cell => cell.trim().toUpperCase() === 'EXPLANATION')
+    const isMetadata = (name: string) => name === 'HYPERION_MEDIA' || name === 'HYPERION_STATUS'
+    const metadataFirst = isMetadata(marker)
+    const trailingHeaders = header.slice(8).map(cell => cell.trim().toUpperCase())
+    // Older editor drafts left the positional explanation header blank and
+    // appended only known metadata. Name the existing column without moving cells.
+    const unnamedExplanation = !marker && trailingHeaders.some(isMetadata)
+      && trailingHeaders.every(name => !name || isMetadata(name))
+    if ((header.length > 7 && marker !== 'EXPLANATION' && !metadataFirst && !unnamedExplanation)
+        || trailingHeaders.includes('EXPLANATION')
         || ['HYPERION_MEDIA', 'HYPERION_STATUS'].some(name => header.filter(cell => cell.trim().toUpperCase() === name).length > 1)) {
       throw new PublisherError('The CSV explanation column layout is ambiguous; explanations were not changed.', 409)
     }
@@ -51,9 +57,14 @@ export function reconcileQuestionExplanations(before: string, uploaded: string, 
         if (row.length >= 7) row.splice(7, 0, row === header ? 'Explanation' : '')
       }
     }
+    if (normalize && unnamedExplanation) header[7] = 'Explanation'
     const mediaColumn = header.findIndex(cell => cell.trim().toUpperCase() === 'HYPERION_MEDIA')
     const questions = validStandardRows(rows, path)
-    return { rows, questions, header, mediaColumn, hasExplanation: header.length === 7 || marker === 'EXPLANATION' || (normalize && metadataFirst), normalized: normalize && metadataFirst }
+    return {
+      rows, questions, header, mediaColumn,
+      hasExplanation: header.length === 7 || marker === 'EXPLANATION' || unnamedExplanation || (normalize && metadataFirst),
+      normalized: normalize && (metadataFirst || unnamedExplanation),
+    }
   }
   const original = parse(before, false), next = parse(uploaded, true)
   // Never guess how raw CSV slots correspond to the server's actual questions.

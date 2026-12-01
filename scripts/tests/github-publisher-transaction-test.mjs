@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { validateGithubBatch, publishGithubBatch } from '../../worker/githubBankPublisher.ts'
 import { createBankWorker } from '../../worker/index.ts'
+import { editBankQuestion, readEditableBank } from '../../src/lib/questionBankEditor.ts'
 import { decryptToText, deriveKeyBytes, toSearchQuestions } from '../../supabase/functions/_shared/bankCodec.ts'
 import { GITHUB_BANK_ROOT, GITHUB_BANK_MANIFEST, GITHUB_BANK_RELEASE, GITHUB_BANK_FILES, githubAssetPath } from '../../supabase/functions/_shared/githubBankSource.ts'
 const manifest=JSON.parse(await readFile('supabase/functions/_shared/github-bank-manifest.json','utf8'))
@@ -13,7 +14,8 @@ const malformedRowsByPath = {
  'deck/oic_nw_c12.csv.enc': '57,Legacy question?,Fragment one,Fragment two,Fragment three,Retain onboard,Shifted non-key,Shifted eighth cell,Other option,A\n',
 }
 const malformedRows = malformedRowsByPath[path] ?? ''
-const text='No,Question,A,B,C,D,Ans,Explanation\n1,First synthetic question?,Port,Starboard,Ahead,Astern,A,Existing answer rationale one\n2,Second synthetic question?,Port,Starboard,Ahead,Astern,A,Existing answer rationale two\n'+malformedRows
+const originalHeader=path==='deck/oic_nw_c1.csv.enc' ? 'No,Question,A,B,C,D,Ans' : 'No,Question,A,B,C,D,Ans,Explanation'
+const text=originalHeader+'\n1,First synthetic question?,Port,Starboard,Ahead,Astern,A,Existing answer rationale one\n2,Second synthetic question?,Port,Starboard,Ahead,Astern,A,Existing answer rationale two\n'+malformedRows
 const iv=crypto.getRandomValues(new Uint8Array(12)), key=await crypto.subtle.importKey('raw',deriveKeyBytes(),'AES-GCM',false,['encrypt','decrypt']), encrypted=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(text)))
 const original=new Uint8Array(12+encrypted.length);original.set(iv);original.set(encrypted,12)
 const hash=async value=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',typeof value==='string'?new TextEncoder().encode(value):value))].map(x=>x.toString(16).padStart(2,'0')).join('')
@@ -72,6 +74,29 @@ response=await worker(new Request('https://hyperionmaritime.org/api/question-ban
 denied.setAdmin(true);response=await worker(new Request('https://hyperionmaritime.org/api/question-bank/admin',{method:'POST',headers:{Authorization:'Bearer admin'},body:JSON.stringify({action:'inventory'})}),env);assert.equal(response.status,200);const inventory=await response.text();assert.equal(inventory.includes('synthetic-server-token'),false);assert.equal(JSON.parse(inventory).configured,true)
 const corruptRepo=repository({unselectedCorrupt:true});await assert.rejects(()=>validateGithubBatch(input,corruptRepo.fetcher,'synthetic-server-token'),/unpublished|integrity|outside/i,'Unselected out-of-band corruption must not enter a new release');assert.equal(corruptRepo.posts,0)
 console.log('PASS: validation-only preview, encrypted atomic publication, non-forced concurrency, idempotent lost-response retry, admin denial and secret isolation.')
+
+if (path === 'deck/oic_nw_c1.csv.enc') {
+ const bank = readEditableBank(path, text)
+ const edited = editBankQuestion(bank, 2, { ...bank.questions[1], retired: true })
+ const olderEditorDraft = edited.replace(',Explanation,HYPERION_STATUS', ',,HYPERION_STATUS')
+ for (const content of [edited, olderEditorDraft]) {
+  const syntheticRepo = repository()
+  const retirement = { requestId: 'synthetic-retirement', files: [{ path, format: 'csv', content }] }
+  const validated = await validateGithubBatch(retirement, syntheticRepo.fetcher, 'synthetic-server-token')
+  assert.equal(syntheticRepo.posts, 0, 'Validating a retirement is read-only')
+  assert.equal(validated.files[0].changed, 1)
+  assert.equal(validated.files[0].appended, 0)
+  const [correction] = validated.files[0].corrections
+  assert.equal(correction.number, 2)
+  assert.deepEqual(correction.after, { ...correction.before, isRetired: true })
+  await publishGithubBatch({ ...retirement, expectedHead: validated.baseHead, validationId: validated.validationId },
+    syntheticRepo.fetcher, 'synthetic-server-token')
+  const published = toSearchQuestions(path, await decryptToText(syntheticRepo.blobBytes))
+  assert.deepEqual(published, toSearchQuestions(path, text).map((question, index) =>
+    index === 1 ? { ...question, isRetired: true } : question))
+ }
+ console.log('PASS: a direct retirement on a legacy C1 CSV validates and publishes only the synthetic status change.')
+}
 
 // Referenced images must join the same bank commit as binary encrypted blobs.
 const png = new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,0,0,0,0,0])
