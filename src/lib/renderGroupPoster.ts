@@ -1,4 +1,4 @@
-import { GROUP_POSTER_HEIGHT, GROUP_POSTER_WIDTH, formatGroupPosterMonth, formatGroupPasserDate, layoutGroupPoster, type GroupPosterCard } from './groupPosterLayout.mjs'
+import { GROUP_POSTER_HEIGHT, GROUP_POSTER_WIDTH, formatGroupPosterMonth, formatGroupPasserDate, GROUP_HEAD_LIMITS, layoutGroupPoster, type GroupPosterCard } from './groupPosterLayout.mjs'
 import { sizedUniformHead } from './posterUniformRanks.mjs'
 import { POSTER_TRACKS } from './posterTracks.mjs'
 
@@ -144,7 +144,15 @@ function groupHeadCrop(chinX: number, chinY: number, sizePercent: number) {
   const cropTop = Math.max(0, Math.floor(baseHairTop - headroom))
   const extraPadding = Math.max(0, Math.ceil(headroom - (baseHairTop - cropTop)))
   const minimumY = Math.max(-6, Math.ceil((8 - (baseHairTop + extraPadding - cropTop)) / 14 * 2) / 2)
-  return { base, cropTop, padding: base.topPadding + extraPadding, minimumY }
+  // A fixed-size crop can cut the chin when a tall head is enlarged or
+  // moved down. Widen the source square only when needed to fit both ends.
+  const side = Math.max(GROUP_UNIFORM_CROP_SIDE, Math.ceil(headroom + hairToChin + GROUP_HEAD_LIMITS.y * 14 + 16))
+  return { base, cropTop, padding: base.topPadding + extraPadding, minimumY, side }
+}
+
+export function groupHeadDragSourceSide(passer: GroupPosterPasser) {
+  if (passer.uniformChinY === undefined) return GROUP_UNIFORM_CROP_SIDE
+  return groupHeadCrop(passer.uniformChinX ?? 700, passer.uniformChinY, passer.headSizePercent ?? 100).side
 }
 
 export function minimumGroupHeadYPercent(chinY: number | undefined, sizePercent = 100, chinX = 700) {
@@ -155,13 +163,12 @@ export function minimumGroupHeadYPercent(chinY: number | undefined, sizePercent 
 function drawAdjustableUniform(ctx: CanvasRenderingContext2D, passer: GroupPosterPasser, bounds: GroupPosterCard['photo']) {
   const body = passer.uniformBody!
   const head = passer.uniformHead!
-  const side = body.naturalWidth * 0.68
+  const { base, cropTop, padding, minimumY, side } = groupHeadCrop(passer.uniformChinX ?? 700, passer.uniformChinY!, passer.headSizePercent ?? 100)
   const ratio = bounds.width / side
   const sourceX = (body.naturalWidth - side) / 2
-  const { base, cropTop, padding, minimumY } = groupHeadCrop(passer.uniformChinX ?? 700, passer.uniformChinY!, passer.headSizePercent ?? 100)
   const moveX = Math.max(-8, Math.min(8, passer.xOffsetPercent ?? 0)) * 14
   // At the top edge, cap the face's motion instead of moving the uniform with it.
-  const moveY = Math.max(minimumY, Math.min(6, passer.yOffsetPercent ?? 0)) * 14
+  const moveY = Math.max(minimumY, Math.min(GROUP_HEAD_LIMITS.y, passer.yOffsetPercent ?? 0)) * 14
 
   ctx.save()
   ctx.beginPath()
