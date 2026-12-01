@@ -1,5 +1,5 @@
 import { collectBankImages, checkMediaAssets, checkPublishBudget, type MediaBundler } from './questionMediaBundler.ts'
-import { decryptToText, deriveKeyBytes, toSearchQuestions, validStandardRows } from '../supabase/functions/_shared/bankCodec.ts'
+import { decryptToText, deriveKeyBytes, headerIndex as bankHeaderIndex, toSearchQuestions, validGmdss, validStandardRows } from '../supabase/functions/_shared/bankCodec.ts'
 import { parseCsvText } from '../src/lib/csvParser.ts'
 import { parseQuestionImageRefs } from '../src/lib/questionMedia.ts'
 import { GITHUB_BANK_FILES, GITHUB_BANK_REPOSITORY, GITHUB_BANK_ROOT, GITHUB_BANK_MANIFEST, GITHUB_BANK_RELEASE, githubAssetPath, INITIAL_BANK_RELEASE, readBounded, sha256, validateBankManifest, type BankRelease } from '../supabase/functions/_shared/githubBankSource.ts'
@@ -12,14 +12,38 @@ const encoder = new TextEncoder()
 const C1_EXPLANATION_PATH = 'deck/oic_nw_c1.csv.enc'
 const C3_EXPLANATION_PATH = 'deck/oic_nw_c3.csv.enc'
 const C12_EXPLANATION_PATH = 'deck/oic_nw_c12.csv.enc'
-const EXPLANATION_PATHS = new Set([
-  C1_EXPLANATION_PATH, 'deck/oic_nw_c2.csv.enc', C3_EXPLANATION_PATH, 'deck/oic_nw_c4.csv.enc', 'deck/oic_nw_c5.csv.enc',
-  'deck/oic_nw_c7.csv.enc', 'deck/oic_nw_c9.csv.enc', 'deck/oic_nw_c10.csv.enc', 'deck/oic_nw_c11.csv.enc',
-  C12_EXPLANATION_PATH, 'deck/oic_nw_c13.csv.enc', 'deck/oic_nw_c17.csv.enc'
-])
+const encodeCsvCell = (value: string) => /[",\r\n]/.test(value)
+  ? '"' + value.replace(/"/g, '""') + '"' : value
+const serializeCsv = (rows: string[][]) => rows.map(row => row.map(encodeCsvCell).join(',')).join('\r\n')
+const isMetadata = (name: string) => name === 'HYPERION_MEDIA' || name === 'HYPERION_STATUS'
+
+function gmdssExplanationRows(rows: string[][], headerIndex: number, mediaColumn: number) {
+  const hasHeader = (rows[headerIndex] || []).some(cell => cell.trim().toLowerCase() === 'option1')
+  const standardRows = (rows.length > 3 || hasHeader)
+    ? rows.slice(headerIndex + 1).filter(row => validGmdss(row, mediaColumn)) : []
+  if (standardRows.length) return standardRows.map(row => ({
+    row, setExplanation: (value: string) => { row[8] = value },
+  }))
+
+  // Older GMDSS exports can be flattened across lines. Map the parser's cells
+  // back to their original rows so an explanation edit preserves that layout.
+  const flat = rows.flat()
+  let rowIndex = 0, rowStart = 0
+  const questions: { row: string[]; setExplanation: (value: string) => void }[] = []
+  for (let i = 1; i + 8 < flat.length; i++) {
+    if (flat[i].trim().toLowerCase() !== 'choice') continue
+    const row = flat.slice(i - 1, i + 9)
+    if (!validGmdss(row)) continue
+    const explanationIndex = i + 7
+    while (explanationIndex >= rowStart + rows[rowIndex].length) rowStart += rows[rowIndex++].length
+    const sourceRow = rows[rowIndex], column = explanationIndex - rowStart
+    questions.push({ row, setExplanation: value => { sourceRow[column] = value } })
+  }
+  return questions
+}
 
 /**
- * Preserve an existing OIC-NW explanation only when the question, all four
+ * Preserve an existing explanation only when the question, all
  * choice cells, and the keyed answer are byte-for-byte unchanged. A new bank
  * upload may intentionally omit explanations; never replace those with blanks.
  *
@@ -29,47 +53,49 @@ const EXPLANATION_PATHS = new Set([
  * have distinct answers and must not borrow each other's explanations.
  */
 export function reconcileQuestionExplanations(before: string, uploaded: string, path = C1_EXPLANATION_PATH) {
+  const gmdss = path.startsWith('gmdss/')
+  const explanationColumn = gmdss ? 8 : 7
+  const promptAndAnswerColumns = gmdss ? [0, 2, 3, 4, 5, 6, 7, 9] : [1, 2, 3, 4, 5, 6]
   const parse = (text: string, normalize: boolean) => {
     const rows = parseCsvText(text)
-    const found = rows.slice(0, 15).findIndex(row => {
-      const joined = row.map(cell => cell.trim().toLowerCase()).join('|')
-      return (joined.includes('question') && (joined.includes('correct') || joined.includes('|a|')))
-        || (row[0]?.trim().toLowerCase() === 'no.' && row[1]?.trim().toLowerCase() === 'question')
-    })
-    const headerIndex = found < 0 ? 0 : found
+    const headerIndex = bankHeaderIndex(rows, gmdss ? 'gmdss' : 'standard')
     const header = rows[headerIndex] || []
-    const marker = (header[7] || '').trim().toUpperCase()
-    const isMetadata = (name: string) => name === 'HYPERION_MEDIA' || name === 'HYPERION_STATUS'
-    const metadataFirst = isMetadata(marker)
-    const trailingHeaders = header.slice(8).map(cell => cell.trim().toUpperCase())
-    // Older editor drafts left the positional explanation header blank and
-    // appended only known metadata. Name the existing column without moving cells.
-    const unnamedExplanation = !marker && trailingHeaders.some(isMetadata)
+    const labels = header.map(cell => cell.trim().toUpperCase())
+    const marker = labels[explanationColumn] || ''
+    const metadataFirst = !gmdss && isMetadata(marker)
+    const trailingHeaders = labels.slice(explanationColumn + 1)
+    const unnamedExplanation = !gmdss && !marker && trailingHeaders.some(isMetadata)
       && trailingHeaders.every(name => !name || isMetadata(name))
-    if ((header.length > 7 && marker !== 'EXPLANATION' && !metadataFirst && !unnamedExplanation)
-        || trailingHeaders.includes('EXPLANATION')
-        || ['HYPERION_MEDIA', 'HYPERION_STATUS'].some(name => header.filter(cell => cell.trim().toUpperCase() === name).length > 1)) {
+    const gmdssHeader = gmdss && labels[0] === 'QUESTION' && labels[2] === 'OPTION1'
+    const gmdssMissingExplanation = gmdssHeader && normalize && /^(?:CORRECT )?ANSWER$/.test(marker)
+    const gmdssPositionalExplanation = gmdssHeader && !marker && /^(?:CORRECT )?ANSWER$/.test(labels[9] || '')
+    if ((!gmdss && header.length > explanationColumn && marker !== 'EXPLANATION' && !metadataFirst && !unnamedExplanation)
+        || (gmdssHeader && marker !== 'EXPLANATION' && !gmdssMissingExplanation && !gmdssPositionalExplanation)
+        || ((gmdssHeader || !gmdss) && trailingHeaders.includes('EXPLANATION'))
+        || ['HYPERION_MEDIA', 'HYPERION_STATUS'].some(name => labels.filter(cell => cell === name).length > 1)) {
       throw new PublisherError('The CSV explanation column layout is ambiguous; explanations were not changed.', 409)
     }
-    if (normalize && metadataFirst) {
+    if (normalize && (metadataFirst || gmdssMissingExplanation)) {
       for (const row of rows.slice(headerIndex)) {
         // Keep incomplete legacy records outside the question parser.
-        if (row.length >= 7) row.splice(7, 0, row === header ? 'Explanation' : '')
+        if (row.length >= (gmdss ? 9 : 7)) row.splice(explanationColumn, 0, row === header ? 'Explanation' : '')
       }
     }
-    if (normalize && unnamedExplanation) header[7] = 'Explanation'
+    if (normalize && (unnamedExplanation || gmdssPositionalExplanation)) header[explanationColumn] = 'Explanation'
     const mediaColumn = header.findIndex(cell => cell.trim().toUpperCase() === 'HYPERION_MEDIA')
-    const questions = validStandardRows(rows, path)
+    const questions = gmdss ? gmdssExplanationRows(rows, headerIndex, mediaColumn) : validStandardRows(rows, path).map(row => ({
+      row, setExplanation: (value: string) => { row[explanationColumn] = value },
+    }))
     return {
       rows, questions, header, mediaColumn,
-      hasExplanation: header.length === 7 || marker === 'EXPLANATION' || unnamedExplanation || (normalize && metadataFirst),
-      normalized: normalize && (metadataFirst || unnamedExplanation),
+      expected: toSearchQuestions(path, gmdssMissingExplanation ? serializeCsv(rows) : text).length,
+      hasExplanation: gmdss || header.length === 7 || marker === 'EXPLANATION' || unnamedExplanation || (normalize && metadataFirst),
+      normalized: normalize && (metadataFirst || unnamedExplanation || gmdssPositionalExplanation || gmdssMissingExplanation),
     }
   }
   const original = parse(before, false), next = parse(uploaded, true)
   // Never guess how raw CSV slots correspond to the server's actual questions.
-  if (original.questions.length !== toSearchQuestions(path, before).length
-      || next.questions.length !== toSearchQuestions(path, uploaded).length) {
+  if (original.questions.length !== original.expected || next.questions.length !== next.expected) {
     throw new PublisherError('The CSV layout could not be reconciled safely; explanations were not changed.', 409)
   }
   let preserved = 0, cleared = 0
@@ -83,27 +109,23 @@ export function reconcileQuestionExplanations(before: string, uploaded: string, 
     return !!(row[index + 2] || '').trim()
   }
   for (let i = 0; i < Math.min(original.questions.length, next.questions.length); i++) {
-    const oldRow = original.questions[i], newRow = next.questions[i]
+    const oldRow = original.questions[i].row, { row: newRow, setExplanation } = next.questions[i]
     // Legacy C3/C12 rows with shifted fields can have distractors in the explanation cell.
     if ((path === C3_EXPLANATION_PATH || path === C12_EXPLANATION_PATH)
         && (!hasValidAnswer(oldRow) || !hasValidAnswer(newRow))) continue
-    const oldExplanation = original.hasExplanation ? oldRow[7] || '' : '', supplied = next.hasExplanation ? newRow[7] || '' : ''
-    const unchanged = [1, 2, 3, 4, 5, 6].every(column => (oldRow[column] || '') === (newRow[column] || ''))
+    const oldExplanation = original.hasExplanation ? oldRow[explanationColumn] || '' : '', supplied = next.hasExplanation ? newRow[explanationColumn] || '' : ''
+    const unchanged = promptAndAnswerColumns.every(column => (oldRow[column] || '') === (newRow[column] || ''))
       && promptImages(oldRow, original.mediaColumn) === promptImages(newRow, next.mediaColumn)
     if (unchanged && !supplied.trim() && oldExplanation.trim()) {
-      if (!next.hasExplanation) next.header[7] = 'Explanation'
-      newRow[7] = oldExplanation
+      if (!next.hasExplanation) next.header[explanationColumn] = 'Explanation'
+      setExplanation(oldExplanation)
       preserved++
     } else if (!unchanged && oldExplanation.trim() && supplied.trim() === oldExplanation.trim()) {
-      newRow[7] = ''
+      setExplanation('')
       cleared++
     }
   }
-  const encodeCell = (value: string) => /[",\r\n]/.test(value)
-    ? '"' + value.replace(/"/g, '""') + '"' : value
-  const text = preserved || cleared || next.normalized
-    ? next.rows.map(row => row.map(encodeCell).join(',')).join('\r\n')
-    : uploaded
+  const text = preserved || cleared || next.normalized ? serializeCsv(next.rows) : uploaded
   return { text, preserved, cleared }
 }
 
@@ -265,21 +287,16 @@ async function prepare(input: PublishInput, fetcher: typeof fetch, token: string
     if (old.length !== metadata.bytes || await sha256(old) !== metadata.sha256) throw new PublisherError('This GitHub file has changes outside the published manifest. Reconcile them before publishing.', 409)
     let oldText: string
     try { oldText = await decryptToText(old) } catch { throw new PublisherError('The current encrypted GitHub bank could not be validated.', 409) }
-    let explanationsPreserved = 0, staleExplanationsCleared = 0
-    if (EXPLANATION_PATHS.has(file.path)) {
-      const reconciled = reconcileQuestionExplanations(oldText, file.text, file.path)
-      explanationsPreserved = reconciled.preserved
-      staleExplanationsCleared = reconciled.cleared
-      if (reconciled.text !== file.text) {
-        file.text = reconciled.text
-        file.bytes = await encrypt(file.text)
-        if (file.bytes.length > 1048576) throw new PublisherError('Reconciled question CSV exceeds the 1 MiB encrypted file limit.')
-      }
+    const reconciled = reconcileQuestionExplanations(oldText, file.text, file.path)
+    if (reconciled.text !== file.text) {
+      file.text = reconciled.text
+      file.bytes = await encrypt(file.text)
+      if (file.bytes.length > 1048576) throw new PublisherError('Reconciled question CSV exceeds the 1 MiB encrypted file limit.')
     }
     summaries.push({
       ...validateQuestionChanges(file.path, oldText, file.text),
       unchanged: await sha256(file.bytes) === metadata.sha256,
-      explanationsPreserved, staleExplanationsCleared
+      explanationsPreserved: reconciled.preserved, staleExplanationsCleared: reconciled.cleared
     })
   }
   if (decoded.reduce((total, file) => total + file.bytes.length, 0) > 8 * 1024 * 1024) throw new PublisherError('The reconciled publication exceeds the combined 8 MiB file limit.')
