@@ -19,6 +19,8 @@ export type GroupPosterPasser = {
 
 export type GroupPosterArtwork = { background: HTMLImageElement; emblem: CanvasImageSource }
 
+const GROUP_UNIFORM_CROP_SIDE = 1400 * 0.68
+
 function loadArtworkImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image()
@@ -134,10 +136,15 @@ function drawSquarePhoto(ctx: CanvasRenderingContext2D, photo: HTMLImageElement,
 function groupHeadCrop(chinX: number, chinY: number, sizePercent: number) {
   const base = sizedUniformHead({ x: chinX, y: chinY }, 25, sizePercent)
   const baseHairTop = base.y + base.topPadding + 25 * base.scale
-  // Use the selected size to trim redundant top margin without moving the tunic during dragging.
-  const cropTop = Math.max(0, Math.floor(baseHairTop - 36))
-  const minimumY = Math.max(-6, Math.ceil((8 - (baseHairTop - cropTop)) / 14 * 2) / 2)
-  return { base, cropTop, minimumY }
+  // Favor a 2x2 head-and-shoulders crop, reserving room above the hair by
+  // trimming the unused lower tunic. For unusually tall faces at large sizes,
+  // leave the chin and collar inside the square instead of forcing 100px above.
+  const hairToChin = (chinY - 25) * base.scale
+  const headroom = Math.max(8, Math.min(100, Math.floor(GROUP_UNIFORM_CROP_SIDE - 16 - hairToChin)))
+  const cropTop = Math.max(0, Math.floor(baseHairTop - headroom))
+  const extraPadding = Math.max(0, Math.ceil(headroom - (baseHairTop - cropTop)))
+  const minimumY = Math.max(-6, Math.ceil((8 - (baseHairTop + extraPadding - cropTop)) / 14 * 2) / 2)
+  return { base, cropTop, padding: base.topPadding + extraPadding, minimumY }
 }
 
 export function minimumGroupHeadYPercent(chinY: number | undefined, sizePercent = 100, chinX = 700) {
@@ -151,11 +158,10 @@ function drawAdjustableUniform(ctx: CanvasRenderingContext2D, passer: GroupPoste
   const side = body.naturalWidth * 0.68
   const ratio = bounds.width / side
   const sourceX = (body.naturalWidth - side) / 2
-  const { base, cropTop, minimumY } = groupHeadCrop(passer.uniformChinX ?? 700, passer.uniformChinY!, passer.headSizePercent ?? 100)
+  const { base, cropTop, padding, minimumY } = groupHeadCrop(passer.uniformChinX ?? 700, passer.uniformChinY!, passer.headSizePercent ?? 100)
   const moveX = Math.max(-8, Math.min(8, passer.xOffsetPercent ?? 0)) * 14
   // At the top edge, cap the face's motion instead of moving the uniform with it.
   const moveY = Math.max(minimumY, Math.min(6, passer.yOffsetPercent ?? 0)) * 14
-  const padding = base.topPadding
 
   ctx.save()
   ctx.beginPath()
