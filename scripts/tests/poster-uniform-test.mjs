@@ -1,7 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { getUniformBoardPhoto, uniformHeadCrop, uniformHeadPlacement, drawUniformInsignia, drawPresetUniformNeck, sampleUniformNeckTone, clearUniformNeckInset, uniformCollarPlacement } from '../../src/lib/posterUniformRanks.mjs'
+import { getUniformBoardPhoto, uniformHeadCrop, uniformHeadPlacement, sizedUniformHead, drawUniformInsignia, drawPresetUniformNeck, sampleUniformNeckTone, clearUniformNeckInset, uniformCollarPlacement } from '../../src/lib/posterUniformRanks.mjs'
+
+test('group head movement shifts only the face while retaining the uniform and enlarged head padding', () => {
+  for (const size of [100, 140]) {
+    const fixed = sizedUniformHead({ x: 700, y: 525 }, 25, size)
+    const moved = sizedUniformHead({ x: 700, y: 525 }, 25, size, 2, -2)
+    assert.equal(moved.x - fixed.x, 28)
+    assert.equal(moved.y - fixed.y, -28)
+    assert.equal(moved.topPadding, fixed.topPadding, 'Moving the head must not reposition its uniform')
+  }
+})
 
 test('every licensure track selects the correct uploaded shoulder board photo', () => {
   for (const [track, photo] of Object.entries({
