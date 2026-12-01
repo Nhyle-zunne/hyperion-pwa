@@ -50,6 +50,7 @@ function drawHead(
 
 export async function composeUniformPortrait(
   cutout: HTMLImageElement, frame: PortraitFrame, trackId: string, intensity = DEFAULT_HEAD_CUTOUT_INTENSITY, headSizePercent = 100,
+  xOffsetPercent = 0, yOffsetPercent = 0,
 ) {
   const [uniform, boardPhoto, sourceJaw] = await Promise.all([
     loadUniformImage(UNIFORM_URL),
@@ -61,7 +62,7 @@ export async function composeUniformPortrait(
     y: placement.top + point.y * placement.scale,
   }))
   const chin = jaw[10]
-  const { scale, x, y, topPadding } = sizedUniformHead(chin, placement.headTop, headSizePercent)
+  const { scale, x, y, topPadding } = sizedUniformHead(chin, placement.headTop, headSizePercent, xOffsetPercent, yOffsetPercent)
   const canvas = document.createElement('canvas')
   canvas.width = CANVAS_WIDTH
   canvas.height = CANVAS_HEIGHT + topPadding
