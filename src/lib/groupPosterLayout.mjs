@@ -35,7 +35,7 @@ export function layoutGroupPoster(count) {
     const y = top + row * (cardHeight + gapY)
     return {
       x, y, width: cardWidth, height: cardHeight,
-      photo: { x: x + inset, y: y + cardWidth * 0.14, width: photoSide, height: photoSide },
+      photo: { x: x + inset, y: y + inset, width: photoSide, height: photoSide },
     }
   })
 
