@@ -158,5 +158,44 @@ test('large raised heads retain their hair instead of clipping at the top edge',
   const hairY = headDraw.args[1] + 25 * 1.4 * imageScale
   const firstPhotoTop = layoutGroupPoster(1).cards[0].photo.y
   assert.ok(hairY >= firstPhotoTop + 7.9 * imageScale, 'The top of the head must retain a hair-safe inset')
-  assert.ok(minimumGroupHeadYPercent(500, 140) > -6, 'The Y slider should reflect the hair-safe minimum')
+  assert.equal(minimumGroupHeadYPercent(500, 140), -6, 'Adequate headroom keeps the full upward slider range available')
+})
+
+test('group 2x2 crops prioritize headroom and trim the lower uniform at any head size', () => {
+  const photo = layoutGroupPoster(1).cards[0].photo
+  const scale = photo.width / 952
+  for (const headSizePercent of [85, 100, 140]) {
+    const { canvas, calls } = stubCanvas()
+    const body = { naturalWidth: 1400, naturalHeight: 1500 }
+    const head = { naturalWidth: 1400, naturalHeight: 1500 }
+    renderGroupPoster(canvas, { background: {}, emblem: {} }, '2026-11', [{
+      name: 'Test passer', trackId: 'oic_nw', date: '2026-11-25', photo: body, uniform: body,
+      uniformBody: body, uniformHead: head, uniformChinY: 500, headSizePercent,
+    }])
+    const bodyDraw = calls.images.find(call => call.image === body).args
+    const headDraw = calls.images.find(call => call.image === head).args
+    const hairTop = headDraw[1] + 25 * (headSizePercent / 100) * scale
+    assert.ok(hairTop - photo.y >= 99 * scale, `Size ${headSizePercent}% must have room above its hair`)
+    if (headSizePercent === 100) {
+      assert.ok(bodyDraw[1] > photo.y + 60 * scale, 'Move the whole portrait down, cropping the unused lower tunic')
+    }
+    assert.equal(minimumGroupHeadYPercent(500, headSizePercent), -6, 'Headroom should permit the full upward range')
+  }
+})
+
+test('large tall faces keep their chin and collar inside the photo instead of spending the entire frame on headroom', () => {
+  const photo = layoutGroupPoster(1).cards[0].photo
+  const { canvas, calls } = stubCanvas()
+  const body = { naturalWidth: 1400, naturalHeight: 1500 }
+  const head = { naturalWidth: 1400, naturalHeight: 1500 }
+  renderGroupPoster(canvas, { background: {}, emblem: {} }, '2026-11', [{
+    name: 'Tall passer', trackId: 'oic_nw', date: '2026-11-25', photo: body, uniform: body,
+    uniformBody: body, uniformHead: head, uniformChinY: 672, headSizePercent: 140,
+  }])
+  const headDraw = calls.images.find(call => call.image === head).args
+  const scale = photo.width / 952
+  const projectedChin = headDraw[1] + 672 * 1.4 * scale
+  assert.ok(projectedChin <= photo.y + photo.height - 15 * scale,
+    'At least a short collar opening must remain below an enlarged face')
+  assert.ok(minimumGroupHeadYPercent(672, 140) > -6, 'Tall portraits limit upward movement before the hair clips')
 })
