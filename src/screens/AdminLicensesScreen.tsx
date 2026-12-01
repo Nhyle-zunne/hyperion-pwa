@@ -34,6 +34,8 @@ type ManagedUser = {
   last_access_source: 'website_activity' | 'last_sign_in_baseline' | 'created_at_baseline'
   retention_status: 'active_license_protected' | 'renewal_grace' | 'deletion_due' | 'free_account_active' | 'free_account_grace' | 'pending_payment_hold' | 'admin_protected' | 'admin_audit_hold'
   retention_due_at: string | null
+  admin_access?: 'owner' | 'configured' | 'appointed' | 'none'
+  email_verified?: boolean
   licenses: Record<ProductCode, LicenseRecord>
 }
 type AuditRecord = {
@@ -133,10 +135,18 @@ export default function AdminLicensesScreen() {
   const [authorized, setAuthorized] = useState(false)
   const [message, setMessage] = useState('')
   const [auditWarning, setAuditWarning] = useState('')
+  const [canManageAdminAccess, setCanManageAdminAccess] = useState(false)
+  const [adminAccessFeedback, setAdminAccessFeedback] = useState<{ userId: string; message: string } | null>(null)
   const call = useCallback(async (body: Record<string, unknown>) => {
     if (!supabase) throw new Error('License administration is not configured.')
     const { data, error } = await supabase.functions.invoke('admin-license-management', { body })
-    if (error) throw error
+    if (error) {
+      if (body.action === 'set-admin-access' && error.context instanceof Response) {
+        const failure = await error.context.json().catch(() => null)
+        if (typeof failure?.error === 'string') throw new Error(failure.error)
+      }
+      throw error
+    }
     if (data?.error) throw new Error(data.error)
     return data
   }, [])
@@ -147,8 +157,10 @@ export default function AdminLicensesScreen() {
       setUsers(Array.isArray(result.users) ? result.users.map(hydrateManagedUser) : [])
       setAudit(Array.isArray(result.audit) ? result.audit : [])
       setAuditWarning(result.auditWarning || '')
+      setCanManageAdminAccess(result.can_manage_admin_access === true)
       setAuthorized(true)
     } catch (error) {
+      setCanManageAdminAccess(false)
       setAuthorized(false)
       setMessage(safeMessage(error))
     } finally {
@@ -188,6 +200,24 @@ export default function AdminLicensesScreen() {
     color: status === 'active' ? 'var(--success, #15803d)' : status === 'revoked' ? 'var(--danger, #b91c1c)' : 'var(--text-muted)',
     background: 'var(--bg-elevated)', fontSize: '.68rem', fontWeight: 900, letterSpacing: '.03em'
   })
+  const updateAdminAccess = async (user: ManagedUser) => {
+    const enabled = user.admin_access !== 'appointed'
+    const confirmation = enabled
+      ? 'Appoint ' + user.email + ' as an admin? They will be able to manage licenses, review payments, and edit the question bank.'
+      : 'Remove admin access for ' + user.email + '?'
+    if (!window.confirm(confirmation)) return
+    setBusyKey(user.id + ':admin')
+    setAdminAccessFeedback(null)
+    try {
+      await call({ action: 'set-admin-access', userId: user.id, targetEmail: user.email, enabled })
+      await load()
+      setAdminAccessFeedback({ userId: user.id, message: enabled ? 'Admin access granted.' : 'Admin access removed.' })
+    } catch (error) {
+      setAdminAccessFeedback({ userId: user.id, message: safeMessage(error) })
+    } finally {
+      setBusyKey('')
+    }
+  }
   const grant = async (user: ManagedUser, track: typeof TRACKS[number], term: LicenseTerm) => {
     const key = user.id + ':' + track.code
     const license = user.licenses[track.code]
@@ -360,10 +390,10 @@ export default function AdminLicensesScreen() {
             key={user.id}
             type="button"
             className="admin-user-card"
-            onClick={() => setSelectedUserId(user.id)}
+            onClick={() => { setAdminAccessFeedback(null); setSelectedUserId(user.id) }}
             aria-label={'Manage licenses for ' + (user.display_name || user.email || 'Hyperion user')}
           >
-            <span style={{ display: 'flex', alignItems: 'center', gap: '.4rem', flexWrap: 'wrap' }}><strong style={{ fontSize: '.9rem', lineHeight: 1.35, overflowWrap: 'anywhere' }}>{user.display_name || 'Hyperion user'}</strong><TrackCategoryBadge category={user.track_category} /></span>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '.4rem', flexWrap: 'wrap' }}><strong style={{ fontSize: '.9rem', lineHeight: 1.35, overflowWrap: 'anywhere' }}>{user.display_name || 'Hyperion user'}</strong><TrackCategoryBadge category={user.track_category} />{user.admin_access && user.admin_access !== 'none' && <span style={statusStyle('active')}>{user.admin_access === 'owner' ? 'OWNER' : 'ADMIN'}</span>}</span>
             <span style={{ display: 'block', marginTop: '.2rem', color: 'var(--text-muted)', fontSize: '.8rem', lineHeight: 1.35, overflowWrap: 'anywhere' }}>{user.email || '(email unavailable)'}</span>
             <span style={{ display: 'block', marginTop: '.45rem', color: 'var(--text-muted)', fontSize: '.72rem', lineHeight: 1.4, overflowWrap: 'anywhere' }}>{lastAccessLabel(user)}: {dateLabel(user.last_accessed_at)}</span>
             <span style={{ display: 'inline-flex', alignItems: 'center', marginTop: '.4rem', padding: '.22rem .4rem', border: '1px solid', borderRadius: 999, fontSize: '.62rem', lineHeight: 1.3, fontWeight: 850, ...retentionTone(user.retention_status) }}>{retentionLabel(user)}</span>
@@ -374,6 +404,7 @@ export default function AdminLicensesScreen() {
       {selectedUserId && (() => {
         const user = users.find(item => item.id === selectedUserId)
         if (!user) return null
+        const adminAccessMessage = adminAccessFeedback?.userId === user.id ? adminAccessFeedback.message : ''
         return createPortal(<div
           role="presentation"
           onClick={() => setSelectedUserId(null)}
@@ -398,6 +429,23 @@ export default function AdminLicensesScreen() {
               <button type="button" className="btn btn-outline" onClick={() => setSelectedUserId(null)} aria-label="Close user license details" style={{ flexShrink: 0 }}>CLOSE ✕</button>
             </header>
             <div className="admin-license-modal-body">
+              {canManageAdminAccess && <section aria-label="Admin access" style={{ ...card, padding: '.75rem' }}>
+                <strong>ADMIN ACCESS</strong>
+                {user.admin_access === 'owner' || user.admin_access === 'configured' ? (
+                  <p style={{ margin: '.4rem 0 0', fontSize: '.82rem' }}>{user.admin_access === 'owner' ? 'Owner account' : 'Admin access managed in server settings'}</p>
+                ) : (
+                  <div style={{ marginTop: '.5rem' }}>
+                    <button type="button" className="btn btn-outline"
+                      style={{ minHeight: 44 }}
+                      disabled={!!busyKey || !user.email || (user.admin_access !== 'appointed' && !user.email_verified)}
+                      onClick={() => void updateAdminAccess(user)}>
+                      {busyKey === user.id + ':admin' ? 'Saving…' : user.admin_access === 'appointed' ? 'Remove admin access' : 'Appoint as admin'}
+                    </button>
+                    {user.admin_access !== 'appointed' && !user.email_verified && <p style={{ margin: '.4rem 0 0', fontSize: '.82rem' }}>This user must verify their email first.</p>}
+                  </div>
+                )}
+                <div role="status" style={{ marginTop: adminAccessMessage ? '.4rem' : 0, fontSize: '.82rem' }}>{adminAccessMessage}</div>
+              </section>}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: '.9rem' }}>
                 <strong>LICENSES &amp; SUBSCRIPTIONS</strong>
                 <details>

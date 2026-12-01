@@ -1,3 +1,4 @@
+import * as adminPolicy from '../../supabase/functions/_shared/adminAccess.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -11,6 +12,8 @@ const compile = path => ts.transpileModule(readFileSync(new URL('../../' + path,
 const codes = ['oic_nw', 'gmdss', 'engine_ew', 'deck_mgt', 'engine_mgt']
 const userId = '11111111-1111-4111-8111-111111111111'
 const adminEmail = 'admin@fixture.invalid'
+const ownerEmail = 'zagfunne@gmail.com'
+const roleChanges = []
 const accounts = Array.from({ length: 381 }, (_, i) => ({ id: i ? `22222222-2222-4222-8222-${String(i).padStart(12, '0')}` : userId, email: `user${i}@fixture.invalid`, created_at: '2025-01-01T00:00:00Z', user_metadata: { full_name: `Member ${i}`, ...(i === 0 ? { track_category: 'ENGINE' } : i === 1 ? { track_category: 'INVALID' } : i === 2 ? { track_category: 'DECK+GMDSS' } : {}) } }))
 const row = (product_code, status, expires_at) => ({ id: product_code, user_id: userId, product_code, track_id: product_code, status, expires_at, license_term: 'month', granted_at: '2025-01-01T00:00:00Z', renewed_at: null, order_id: null })
 const website = [row('oic_nw', 'active', '2099-01-01T00:00:00Z'), row('gmdss', 'active', '2025-01-01T00:00:00Z'), row('engine_ew', 'revoked', '2099-01-01T00:00:00Z'), row('deck_mgt', 'active', null)]
@@ -30,7 +33,7 @@ globalThis.fetch = async (input, init) => {
   const json = (data, status = 200) => Response.json(data, { status })
   if (url.pathname === '/auth/v1/user') {
     authReads++
-    return authFails ? json({ message: 'Invalid token' }, 401) : json({ id: 'admin-fixture', email })
+    return authFails ? json({ message: 'Invalid token' }, 401) : json({ id: 'admin-fixture', email, email_confirmed_at: '2025-01-01T00:00:00Z', app_metadata: accounts.find(account => account.email === email)?.app_metadata || {} })
   }
   dbReads++
   if (['/user_activity', '/orders', '/checkout_batches', '/license_admin_audit', '/manual_checkout_claims'].some(path => url.pathname.endsWith(path)) && req.url.length > 7000) {
@@ -49,6 +52,14 @@ globalThis.fetch = async (input, init) => {
     for (const row of matching) row.status = 'revoked'
     return json(matching.length > 0)
   }
+  if (url.pathname.endsWith('/rpc/set_hyperion_admin_appointment') && req.method === 'POST') {
+    const change = await req.json()
+    if ((accounts[0].app_metadata?.hyperion_admin === true) !== change.p_enabled) {
+      roleChanges.push(change)
+      accounts[0].app_metadata = { ...accounts[0].app_metadata, hyperion_admin: change.p_enabled }
+    }
+    return json('updated')
+  }
   if (req.method !== 'GET') { writes++; throw new Error('Unexpected mutation') }
   if (url.pathname === '/auth/v1/admin/users/' + userId) return json({ user: accounts[0] })
   if (url.pathname === '/auth/v1/admin/users') return json({ users: accounts, aud: 'authenticated' })
@@ -63,9 +74,9 @@ globalThis.fetch = async (input, init) => {
   if (url.pathname.endsWith('/license_admin_audit') || url.pathname.endsWith('/user_activity') || url.pathname.endsWith('/orders') || url.pathname.endsWith('/checkout_batches') || url.pathname.endsWith('/manual_checkout_claims')) return json([])
   throw new Error('Unexpected request ' + req.url)
 }
-const env = { SUPABASE_URL: 'http://fixture.invalid', SUPABASE_ANON_KEY: 'fixture-anon', SUPABASE_SERVICE_ROLE_KEY: 'fixture-service', ADMIN_EMAILS: adminEmail }
+const env = { SUPABASE_URL: 'http://fixture.invalid', SUPABASE_ANON_KEY: 'fixture-anon', SUPABASE_SERVICE_ROLE_KEY: 'fixture-service', ADMIN_EMAILS: adminEmail + ',' + ownerEmail }
 try {
-  const context = { require: name => require(name.replace('npm:', '').replace('@2', '')), exports: {}, Deno: { env: { get: key => env[key] }, serve: fn => { handler = fn } }, Request, Response, Headers, Blob, CompressionStream, TextEncoder, console: { log: console.log, info: (...args) => diagnosticSteps.push(args.join(' ')), error: (...args) => diagnosticErrors.push(args.join(' ')) }, URL, setTimeout, clearTimeout }
+  const context = { require: name => name.endsWith('/adminAccess.ts') ? adminPolicy : require(name.replace('npm:', '').replace('@2', '')), exports: {}, Deno: { env: { get: key => env[key] }, serve: fn => { handler = fn } }, Request, Response, Headers, Blob, CompressionStream, TextEncoder, console: { log: console.log, info: (...args) => diagnosticSteps.push(args.join(' ')), error: (...args) => diagnosticErrors.push(args.join(' ')) }, URL, setTimeout, clearTimeout }
   vm.runInNewContext(compile('supabase/functions/admin-license-management/index.ts'), context)
   const send = async (body, headers = {}) => {
     const before = authReads
@@ -73,6 +84,29 @@ try {
     assert.equal(authReads, before + 1, 'Every request verifies the current user before privileged reads')
     return response
   }
+  const appointment = { action: 'set-admin-access', userId, targetEmail: accounts[0].email, enabled: true }
+  assert.equal((await send(appointment)).status, 403, 'Configured admins cannot appoint other admins')
+  email = ownerEmail
+  assert.equal((await send(appointment)).status, 409, 'The owner cannot appoint an unverified target')
+  accounts[0].email_confirmed_at = '2025-01-01T00:00:00Z'
+  accounts[0].app_metadata = { provider: 'google' }
+  assert.equal((await send({ ...appointment, targetEmail: 'stale@fixture.invalid' })).status, 409)
+  assert.equal((await send(appointment)).status, 200)
+  assert.equal((await send(appointment)).status, 200)
+  assert.deepEqual(roleChanges, [{ p_user_id: userId, p_email: accounts[0].email, p_enabled: true }], 'Repeated appointments are idempotent and preserve unrelated metadata')
+  assert.equal(accounts[0].app_metadata.provider, 'google')
+  const ownerList = await (await send({ action: 'list', compact: true })).json()
+  assert.equal(ownerList.can_manage_admin_access, true)
+  assert.equal(ownerList.users.find(account => account.id === userId).admin_access, 'appointed')
+  email = accounts[0].email
+  const appointedList = await (await send({ action: 'list', compact: true })).json()
+  assert.equal(appointedList.can_manage_admin_access, false)
+  assert.equal((await send({ ...appointment, enabled: false })).status, 403)
+  email = ownerEmail
+  assert.equal((await send({ ...appointment, enabled: false })).status, 200)
+  email = accounts[0].email
+  assert.equal((await send({ action: 'list', compact: true })).status, 403, 'Revocation takes effect on the next verified request')
+  email = adminEmail
   const legacyResponse = await send({ action: 'list' })
   const legacyText = await legacyResponse.text(), legacy = JSON.parse(legacyText)
   const compactResponse = await send({ action: 'list', compact: true })
@@ -112,13 +146,13 @@ try {
   const restored = compact.users.map(hydrate)
   assert.deepEqual(JSON.parse(JSON.stringify(restored)), legacy.users, 'Compact data restores the complete legacy UI state, counts, filters, and action inputs')
   assert.deepEqual(JSON.parse(JSON.stringify(legacy.users.map(hydrate))), legacy.users, 'Updated UI accepts old backend responses')
-  let hook = 0, storedUsers, editorUser
+  let hook = 0, storedUsers, editorUser, ownerMode = false
   const loads = [], calls = []
   let confirmRevocation = false
   const react = {
     useState: initial => {
       const index = hook++
-      const editorState = { 0: [editorUser], 1: userId, 8: { [userId + ':oic_nw']: 'lifetime' }, 11: false, 12: true }
+      const editorState = { 0: [editorUser], 1: userId, 8: { [userId + ':oic_nw']: 'lifetime' }, 11: false, 12: true, 15: ownerMode }
       return [editorUser && index in editorState ? editorState[index] : initial, value => { if (index === 0) storedUsers = value }]
     },
     useCallback: fn => fn, useMemo: fn => fn(), useEffect: fn => { if (!editorUser) fn() }
@@ -144,6 +178,17 @@ try {
     return require('react-dom/server').renderToStaticMarkup(mounted.exports.default())
       .split('class="admin-license-tile"')[1]
   }
+  const renderAdminAccess = user => {
+    hook = 0
+    editorUser = user
+    return require('react-dom/server').renderToStaticMarkup(mounted.exports.default())
+  }
+  assert.doesNotMatch(renderAdminAccess(restored[0]), /Appoint as admin/)
+  ownerMode = true
+  assert.match(renderAdminAccess({ ...restored[0], email_verified: true }), /Appoint as admin/)
+  assert.match(renderAdminAccess({ ...restored[0], admin_access: 'appointed' }), /Remove admin access/)
+  assert.doesNotMatch(renderAdminAccess({ ...restored[0], admin_access: 'configured' }), /Appoint as admin|Remove admin access/)
+  ownerMode = false
   const activeEditor = renderLicenseEditor(restored[0])
   assert.doesNotMatch(activeEditor, />GRANT LIFETIME<|<option value="lifetime"/)
   assert.match(activeEditor, />REVOKE LIFETIME GRANT</)

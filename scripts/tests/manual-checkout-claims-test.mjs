@@ -14,8 +14,8 @@ async function setup() {
   await db.exec(`
     create role anon; create role authenticated; create role service_role;
     create schema auth;
-    create table auth.users(id uuid primary key);
-    insert into auth.users values ('${buyer}'),('${secondBuyer}');
+    create table auth.users(id uuid primary key, email text, email_confirmed_at timestamptz, raw_app_meta_data jsonb, updated_at timestamptz);
+    insert into auth.users(id) values ('${buyer}'),('${secondBuyer}');
     create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('test.auth_uid',true),'')::uuid$$;
     create table public.payment_settings(id integer primary key, website_checkout_enabled boolean not null);
     insert into public.payment_settings values (1,true);
@@ -312,4 +312,29 @@ test('account retention and automated expiry protect in-review Messenger claims'
   assert.match(expiration,/cancel_checkout_account_deletion/)
   assert.match(administration,/from\('manual_checkout_claims'\)/)
   assert.match(administration,/pending_verification/)
+})
+
+
+test('admin appointments and retention deletion holds exclude each other using the same account lock', async () => {
+  const db = await setup()
+  try {
+    await db.exec(readFileSync(new URL('../../supabase/migrations/20261201145331_admin_appointments.sql', import.meta.url), 'utf8'))
+    await db.query("update auth.users set email='user@example.invalid', email_confirmed_at=now(), raw_app_meta_data=$2 where id=$1", [buyer, { provider: 'google' }])
+    const setAccess = async enabled => (await db.query("select public.set_hyperion_admin_appointment($1,'user@example.invalid',$2) as result", [buyer, enabled])).rows[0].result
+    const beginRetention = async () => (await db.query("select public.begin_checkout_account_deletion($1,'retention') as result", [buyer])).rows[0].result
+    assert.equal(await beginRetention(), true)
+    assert.equal(await setAccess(true), 'deletion_pending')
+    await db.query('select public.cancel_checkout_account_deletion($1)', [buyer])
+    assert.equal(await setAccess(true), 'updated')
+    assert.equal(await beginRetention(), false)
+    const { rows } = await db.query('select raw_app_meta_data from auth.users where id=$1', [buyer])
+    assert.deepEqual(rows[0].raw_app_meta_data, { provider: 'google', hyperion_admin: true })
+    assert.equal(await setAccess(false), 'updated')
+    assert.equal(await beginRetention(), true)
+    await db.exec('set role authenticated')
+    await assert.rejects(() => setAccess(true), /permission denied/)
+    await db.exec('reset role')
+  } finally {
+    await db.close()
+  }
 })

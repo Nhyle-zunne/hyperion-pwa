@@ -24,7 +24,7 @@ export function hasCurrentEntitlement(entitlement, expectedUserId, expectedTrack
 export function canAccessPaidTrack({ userId, isAdmin, entitlement, track, now = Date.now() }) {
   // No session is never allowed, including when a client sends an admin-shaped body.
   if (!userId) return false;
-  // Admin status must come from the existing server-side ADMIN_EMAILS check.
+  // Admin status must come from the server-side admin access check.
   if (isAdmin === true) return true;
   return hasCurrentEntitlement(entitlement, userId, track, now);
 }

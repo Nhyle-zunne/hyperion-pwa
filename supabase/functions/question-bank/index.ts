@@ -1,3 +1,4 @@
+import { adminAccess, configuredAdminEmails } from '../_shared/adminAccess.ts'
 import { createGithubBankSource, GITHUB_BANK_REVISION, GITHUB_BANK_FILES, GITHUB_BANK_PUBLISHED_AT, GITHUB_BANK_ROOT, type BankRelease } from "../_shared/githubBankSource.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { canAccessPaidTrack } from "./access.mjs";
@@ -230,10 +231,6 @@ function trackForPath(path: string) {
   if (path.startsWith("deck_mgt/")) return "DECK_MGT";
   if (path.startsWith("engine_mgt/")) return "ENGINE_MGT";
   return null;
-}
-function isAdminEmail(email: string | undefined) {
-  const configured = (Deno.env.get("ADMIN_EMAILS") || "").split(/[;,\s]+/).map(s => s.trim().toLowerCase()).filter(Boolean);
-  return !!email && configured.includes(email.toLowerCase());
 }
 async function loadEntitlement(admin: any, userId: string, track: string) {
   // A single server-only RPC reads active website + Google Play purchases.
@@ -852,7 +849,7 @@ Deno.serve(async (req: Request) => {
     // supplied user token against Auth before trusting its identity or email.
     const authClient = createClient(supabaseUrl, anonKey, { global: { headers: { Authorization: authHeader } }, auth: { persistSession: false } });
     const result = await authClient.auth.getUser();
-    if (!result.error && result.data.user) { user = result.data.user; isAdmin = isAdminEmail(user.email); }
+    if (!result.error && result.data.user) { user = result.data.user; isAdmin = adminAccess(user, configuredAdminEmails(Deno.env.get('ADMIN_EMAILS'))) !== 'none'; }
   }
 
   if (body.action === "github-admin-access") {

@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises'
 const project = 'evnjoezffghtrzqacwcj'
 if (!process.env.SUPABASE_ACCESS_TOKEN) throw new Error('Secure Supabase management access is required.')
-const paths = ['question-bank/index.ts', 'question-bank/access.mjs', '_shared/bankCodec.ts', '_shared/githubBankSource.ts', '_shared/github-bank-manifest.json']
+const paths = ['question-bank/index.ts', 'question-bank/access.mjs', 'question-bank/publicAuthPolicy.ts', '_shared/activePaidEntitlements.ts', '_shared/adminAccess.ts', '_shared/bankCodec.ts', '_shared/githubBankSource.ts', '_shared/github-bank-manifest.json']
 const form = new FormData()
 form.append('metadata', JSON.stringify({ entrypoint_path: 'question-bank/index.ts', name: 'question-bank', verify_jwt: false }))
 for (const path of paths) form.append('file', new File([await readFile('supabase/functions/' + path)], path, { type: path.endsWith('.json') ? 'application/json' : 'application/typescript' }))

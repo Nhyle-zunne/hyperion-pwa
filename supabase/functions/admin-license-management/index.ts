@@ -1,3 +1,4 @@
+import { adminAccess, configuredAdminEmails, appointmentChange } from '../_shared/adminAccess.ts'
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
 type LicenseTerm = 'week' | 'month' | 'year'
@@ -18,6 +19,7 @@ const corsHeaders = {
 const safeServerFailures = new Set([
   'License management is not configured.',
   'Could not load registered users.',
+  'Could not update admin access.',
   'Could not load current license statuses.',
   'Could not load Google Play license statuses.',
   'Could not load lifetime license statuses.',
@@ -109,16 +111,40 @@ Deno.serve(async req => {
   const client = createClient(url, anon, { global: { headers: { Authorization: auth } }, auth: { persistSession: false } })
   const { data: { user }, error: authError } = await client.auth.getUser()
   if (authError || !user?.email) return json(req, { error: 'Please sign in again.' }, 401)
-  const allowed = (Deno.env.get('ADMIN_EMAILS') || '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean)
-  if (!allowed.includes(user.email.toLowerCase())) return json(req, { error: 'Admin access denied.' }, 403)
+  const configuredEmails = configuredAdminEmails(Deno.env.get('ADMIN_EMAILS'))
+  const access = adminAccess(user, configuredEmails)
+  if (access === 'none') return json(req, { error: 'Admin access denied.' }, 403)
 
   stage = 'parse-request'
-  let body: { action?: string; userId?: string; productCode?: string; term?: string; note?: string; compact?: boolean }
+  let body: { action?: string; userId?: string; productCode?: string; term?: string; note?: string; compact?: boolean; targetEmail?: unknown; enabled?: unknown }
   try {
     body = await req.json()
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Invalid request body')
   } catch { return json(req, { error: 'Invalid request body.' }, 400) }
   const admin = createClient(url, service, { auth: { persistSession: false } })
+
+  if (body.action === 'set-admin-access') {
+    stage = 'write-admin-access'
+    if (access !== 'owner') return json(req, { error: 'Only the owner can change admin access.' }, 403)
+    if (typeof body.userId !== 'string' || !uuidPattern.test(body.userId) ||
+        typeof body.targetEmail !== 'string' || typeof body.enabled !== 'boolean') {
+      return json(req, { error: 'Choose a valid user and admin access setting.' }, 400)
+    }
+    const lookup = await admin.auth.admin.getUserById(body.userId)
+    const target = lookup.data.user
+    if (lookup.error || !target) return json(req, { error: 'Account not found.' }, 404)
+    const changeError = appointmentChange(user, target, body.targetEmail, body.enabled, configuredEmails)
+    if (changeError) return json(req, { error: changeError.error }, changeError.status)
+    const { data: result, error: updateError } = await admin.rpc('set_hyperion_admin_appointment', {
+      p_user_id: target.id, p_email: body.targetEmail, p_enabled: body.enabled
+    })
+    if (updateError) return json(req, { error: 'Could not update admin access.' }, 500)
+    if (result === 'deletion_pending') return json(req, { error: 'This account is being processed for deletion. Refresh the user list and try again.' }, 409)
+    if (result === 'account_changed') return json(req, { error: 'The account email changed. Reload the user list and try again.' }, 409)
+    if (result === 'email_unverified') return json(req, { error: 'This user must verify their email before you can appoint them.' }, 409)
+    if (result !== 'updated') return json(req, { error: 'Could not update admin access.' }, 500)
+    return json(req, { ok: true })
+  }
 
   if (body.action === 'list') {
     stage = 'read-users'
@@ -223,7 +249,6 @@ Deno.serve(async req => {
     const inactivityMs = 30 * dayMs
     const graceMs = 30 * dayMs
     const freeRetentionMs = inactivityMs + graceMs
-    const allowedAdmins = new Set((Deno.env.get('ADMIN_EMAILS') || '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean))
 
     const byUser = new Map<string, Map<string, any>>()
     for (const row of entitlements) {
@@ -301,14 +326,15 @@ Deno.serve(async req => {
         const expiry = Date.parse(row.expires_at || '')
         return Number.isFinite(expiry) && expiry > 0 && expiry <= retentionNow ? Math.max(latest, expiry) : latest
       }, 0)
-      const isAdmin = allowedAdmins.has((account.email || '').toLowerCase())
+      const accountAccess = adminAccess(account, configuredEmails)
+      const isAdmin = accountAccess !== 'none'
         || account.app_metadata?.role === 'admin'
         || account.app_metadata?.is_admin === true
         || adminAuditUsers.has(account.id)
       let retentionStatus: string
       let retentionDueAt: string | null = null
       if (isAdmin) {
-        retentionStatus = adminAuditUsers.has(account.id) && !allowedAdmins.has((account.email || '').toLowerCase()) ? 'admin_audit_hold' : 'admin_protected'
+        retentionStatus = adminAuditUsers.has(account.id) && accountAccess === 'none' ? 'admin_audit_hold' : 'admin_protected'
       } else if (hasActiveLicense) {
         retentionStatus = 'active_license_protected'
       } else if (pendingPaymentUsers.has(account.id)) {
@@ -341,6 +367,8 @@ Deno.serve(async req => {
         last_accessed_at: lastAccessedAt,
         last_access_source: lastAccessSource,
         retention_status: retentionStatus,
+        admin_access: accountAccess,
+        ...(access === 'owner' ? { email_verified: Boolean(account.email_confirmed_at) } : {}),
         retention_due_at: retentionDueAt,
         licenses
       }
@@ -359,6 +387,7 @@ Deno.serve(async req => {
     return json(req, {
       ...(body.compact === true ? { licenseFormat: 'owned-only' } : {}),
       users: shapedUsers,
+      can_manage_admin_access: access === 'owner',
       audit,
       auditWarning: auditResult.error ? 'License activity could not be loaded.' : null,
       productCatalog: PRODUCTS
