@@ -33,3 +33,19 @@ test('unknown and missing tracks retain the safe default route', () => {
   assert.deepEqual(resolveTrackRouteSelection('not-a-track', tracks, 'oic_nw'), fallback)
   assert.deepEqual(resolveTrackRouteSelection(null, tracks, 'oic_nw'), fallback)
 })
+
+import { readFileSync } from 'node:fs'
+
+test('online saved-question authorization checks the server before using the local free-sample match', () => {
+  const source = readFileSync(new URL('../../src/lib/questionBank.ts', import.meta.url), 'utf8')
+  const start = source.indexOf('export async function authorizeQuestionSetAccess')
+  const end = source.indexOf('export async function authorizeQuestionSet(', start)
+  assert.notEqual(start, -1)
+  assert.notEqual(end, -1)
+  const policy = source.slice(start, end)
+  const serverAuthorization = policy.indexOf('if (supabase)')
+  const localFreeSampleShortcut = policy.indexOf('if (!supabase && await matchesSavedFreeQuestionSet')
+  assert.notEqual(serverAuthorization, -1)
+  assert.ok(localFreeSampleShortcut > serverAuthorization,
+    'a local public-sample match must not override the server-verified paid entitlement')
+})

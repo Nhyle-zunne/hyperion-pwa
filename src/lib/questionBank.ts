@@ -982,9 +982,6 @@ export async function authorizeQuestionSetAccess(track: TrackId, questions: Ques
 
 
   if (offline) return await matchesSavedFreeQuestionSet(track, questions, fingerprints) ? 'free-sample' : null
-  // The local public pack also authorizes free sessions without a Supabase call.
-  if (await matchesSavedFreeQuestionSet(track, questions, fingerprints)) return 'free-sample'
-
   if (supabase) {
     const { data, error } = await invokeQuestionBank({
       body: { action: 'authorize-session', track, questionIds: questions.map(q => q.id), fingerprints }
@@ -995,6 +992,11 @@ export async function authorizeQuestionSetAccess(track: TrackId, questions: Ques
     }
     if (!(error && canFallbackToOffline(error))) return null;
   }
+  // Without the protected service, only the exact published public sample can
+  // authorize a saved free question set. When Supabase is available, its
+  // entitlement decision must take precedence over local sample fingerprints.
+  if (!supabase && await matchesSavedFreeQuestionSet(track, questions, fingerprints)) return 'free-sample'
+
   try {
     // Safari/iOS and installed PWAs can report online while the API is unreachable.
     // Prefer the local signed lease after a genuine network/server failure.
