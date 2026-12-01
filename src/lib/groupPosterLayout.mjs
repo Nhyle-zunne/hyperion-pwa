@@ -5,6 +5,8 @@ export const GROUP_POSTER_HEIGHT = 3600
 
 const GRID = { left: 36, top: 1040, width: 2328, height: 2154 }
 const CARD_HEIGHT_RATIO = 1.29
+const GROUP_HEAD_SOURCE_STEP = 1400 * 0.01
+export const GROUP_HEAD_LIMITS = Object.freeze({ x: 8, y: 6 })
 
 export function layoutGroupPoster(count) {
   if (!Number.isSafeInteger(count) || count < 1) throw new Error('Add at least one passer.')
@@ -40,6 +42,22 @@ export function layoutGroupPoster(count) {
   })
 
   return { columns, rows, cardWidth, cardHeight, cards }
+}
+
+export function groupPosterPhotoAtPoint(x, y, count) {
+  return layoutGroupPoster(count).cards.findIndex(({ photo }) =>
+    x >= photo.x && x <= photo.x + photo.width && y >= photo.y && y <= photo.y + photo.height)
+}
+
+export function groupPosterDragHead(position, deltaX, deltaY, displayedPhotoWidth) {
+  if (!Number.isFinite(displayedPhotoWidth) || displayedPhotoWidth <= 0) return position
+  // The group 2x2 crop uses 68% of the 1400px source; each slider percent moves 14 source pixels.
+  const toPercent = distance => distance / displayedPhotoWidth * (1400 * 0.68) / GROUP_HEAD_SOURCE_STEP
+  const limit = (value, max) => Math.max(-max, Math.min(max, Math.round(value * 2) / 2))
+  return {
+    xOffsetPercent: limit((position.xOffsetPercent ?? 0) + toPercent(deltaX), GROUP_HEAD_LIMITS.x),
+    yOffsetPercent: limit((position.yOffsetPercent ?? 0) + toPercent(deltaY), GROUP_HEAD_LIMITS.y),
+  }
 }
 
 export function formatGroupPosterMonth(month) {

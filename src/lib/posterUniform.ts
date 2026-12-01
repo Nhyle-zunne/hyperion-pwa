@@ -102,7 +102,7 @@ export async function composeUniformPortrait(
     bodyBlob: await canvasBlob(shirt),
     headBlob: await canvasBlob(headLayer),
     frame: {
-      top: 25, bottom: CANVAS_HEIGHT - 5, headCenter: 700, headWidth: 420, uniformChinY: chin.y,
+      top: 25, bottom: CANVAS_HEIGHT - 5, headCenter: 700, headWidth: 420, uniformChinX: chin.x, uniformChinY: chin.y,
       bodyBounds: { left: collar.left - CANVAS_WIDTH / 2, right: collar.left + UNIFORM_WIDTH - CANVAS_WIDTH / 2 },
       shoulderBounds: {
         left: collar.left + UNIFORM_BOARD_BOUNDS.left * widthRatio - CANVAS_WIDTH / 2,

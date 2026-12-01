@@ -1,4 +1,5 @@
 import { GROUP_POSTER_HEIGHT, GROUP_POSTER_WIDTH, formatGroupPosterMonth, formatGroupPasserDate, layoutGroupPoster, type GroupPosterCard } from './groupPosterLayout.mjs'
+import { sizedUniformHead } from './posterUniformRanks.mjs'
 import { POSTER_TRACKS } from './posterTracks.mjs'
 
 export type GroupPosterPasser = {
@@ -7,6 +8,13 @@ export type GroupPosterPasser = {
   date: string
   photo: HTMLImageElement | null
   uniform?: HTMLImageElement | null
+  uniformBody?: HTMLImageElement | null
+  uniformHead?: HTMLImageElement | null
+  uniformChinX?: number
+  uniformChinY?: number
+  headSizePercent?: number
+  xOffsetPercent?: number
+  yOffsetPercent?: number
 }
 
 export type GroupPosterArtwork = { background: HTMLImageElement; emblem: CanvasImageSource }
@@ -123,6 +131,44 @@ function drawSquarePhoto(ctx: CanvasRenderingContext2D, photo: HTMLImageElement,
   ctx.drawImage(photo, (naturalWidth - side) / 2, 0, side, side, bounds.x, bounds.y, bounds.width, bounds.height)
 }
 
+function groupHeadCrop(chinX: number, chinY: number, sizePercent: number) {
+  const base = sizedUniformHead({ x: chinX, y: chinY }, 25, sizePercent)
+  const baseHairTop = base.y + base.topPadding + 25 * base.scale
+  // Use the selected size to trim redundant top margin without moving the tunic during dragging.
+  const cropTop = Math.max(0, Math.floor(baseHairTop - 36))
+  const minimumY = Math.max(-6, Math.ceil((8 - (baseHairTop - cropTop)) / 14 * 2) / 2)
+  return { base, cropTop, minimumY }
+}
+
+export function minimumGroupHeadYPercent(chinY: number | undefined, sizePercent = 100, chinX = 700) {
+  if (!Number.isFinite(chinY)) return -6
+  return groupHeadCrop(chinX, chinY!, sizePercent).minimumY
+}
+
+function drawAdjustableUniform(ctx: CanvasRenderingContext2D, passer: GroupPosterPasser, bounds: GroupPosterCard['photo']) {
+  const body = passer.uniformBody!
+  const head = passer.uniformHead!
+  const side = body.naturalWidth * 0.68
+  const ratio = bounds.width / side
+  const sourceX = (body.naturalWidth - side) / 2
+  const { base, cropTop, minimumY } = groupHeadCrop(passer.uniformChinX ?? 700, passer.uniformChinY!, passer.headSizePercent ?? 100)
+  const moveX = Math.max(-8, Math.min(8, passer.xOffsetPercent ?? 0)) * 14
+  // At the top edge, cap the face's motion instead of moving the uniform with it.
+  const moveY = Math.max(minimumY, Math.min(6, passer.yOffsetPercent ?? 0)) * 14
+  const padding = base.topPadding
+
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(bounds.x, bounds.y, bounds.width, bounds.height)
+  ctx.clip()
+  ctx.drawImage(body, bounds.x - sourceX * ratio, bounds.y + (padding - cropTop) * ratio,
+    body.naturalWidth * ratio, body.naturalHeight * ratio)
+  ctx.drawImage(head, bounds.x + (base.x + moveX - sourceX) * ratio,
+    bounds.y + (base.y + moveY + padding - cropTop) * ratio,
+    head.naturalWidth * base.scale * ratio, head.naturalHeight * base.scale * ratio)
+  ctx.restore()
+}
+
 function drawCardFrame(ctx: CanvasRenderingContext2D, { x, y, width, height }: GroupPosterCard) {
   const edge = width * 0.02
   const corner = width * 0.13
@@ -167,7 +213,9 @@ function drawCandidateCard(ctx: CanvasRenderingContext2D, passer: GroupPosterPas
 
   ctx.fillStyle = '#fff'
   ctx.fillRect(photo.x, photo.y, photo.width, photo.height)
-  if (passer.photo) drawSquarePhoto(ctx, passer.photo, photo, passer.photo === passer.uniform)
+  if (passer.photo && passer.photo === passer.uniform && passer.uniformBody && passer.uniformHead && Number.isFinite(passer.uniformChinY)) {
+    drawAdjustableUniform(ctx, passer, photo)
+  } else if (passer.photo) drawSquarePhoto(ctx, passer.photo, photo, passer.photo === passer.uniform)
   else centeredText(ctx, 'UPLOAD PHOTO', center, photo.y + photo.height * 0.51, Math.min(36, width * 0.065), photo.width, '#6f7c91')
 
   ctx.strokeStyle = 'rgba(159, 110, 42, .42)'
