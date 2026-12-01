@@ -193,9 +193,26 @@ test('large tall faces keep their chin and collar inside the photo instead of sp
     uniformBody: body, uniformHead: head, uniformChinY: 672, headSizePercent: 140,
   }])
   const headDraw = calls.images.find(call => call.image === head).args
-  const scale = photo.width / 952
+  const scale = headDraw[2] / (1400 * 1.4)
   const projectedChin = headDraw[1] + 672 * 1.4 * scale
   assert.ok(projectedChin <= photo.y + photo.height - 15 * scale,
     'At least a short collar opening must remain below an enlarged face')
   assert.ok(minimumGroupHeadYPercent(672, 140) > -6, 'Tall portraits limit upward movement before the hair clips')
+})
+
+test('the square fits the full height of very tall heads at maximum size and either vertical limit', () => {
+  const photo = layoutGroupPoster(1).cards[0].photo
+  const body = { naturalWidth: 1400, naturalHeight: 1500 }
+  const head = { naturalWidth: 1400, naturalHeight: 1500 }
+  for (const yOffsetPercent of [-6, 0, 6]) {
+    const { canvas, calls } = stubCanvas()
+    renderGroupPoster(canvas, { background: {}, emblem: {} }, '2026-11', [{
+      name: 'High crown', trackId: 'oic_nw', date: '2026-11-25', photo: body, uniform: body,
+      uniformBody: body, uniformHead: head, uniformChinY: 820, headSizePercent: 140, yOffsetPercent,
+    }])
+    const [, y, width] = calls.images.find(call => call.image === head).args
+    const scale = width / head.naturalWidth
+    assert.ok(y + 25 * scale >= photo.y, 'Hair stays inside the top')
+    assert.ok(y + 820 * scale < photo.y + photo.height, 'The chin stays inside the bottom')
+  }
 })

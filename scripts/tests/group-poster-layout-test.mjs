@@ -65,6 +65,7 @@ test('cursor dragging moves the selected head in percent and safely limits its r
   assert.equal(typeof layout.groupPosterDragHead, 'function')
   const start = { xOffsetPercent: 0, yOffsetPercent: 0 }
   assert.deepEqual(layout.groupPosterDragHead(start, 7.5, -4, 150), { xOffsetPercent: 3.5, yOffsetPercent: -2 })
+  assert.deepEqual(layout.groupPosterDragHead(start, 7.5, -4, 150, 1148), { xOffsetPercent: 4, yOffsetPercent: -2 })
   assert.deepEqual(layout.groupPosterDragHead(start, 200, -200, 150), { xOffsetPercent: 8, yOffsetPercent: -6 })
   assert.deepEqual(layout.groupPosterDragHead(start, -200, 200, 150), { xOffsetPercent: -8, yOffsetPercent: 6 })
 })

@@ -8,7 +8,7 @@ import { composeUniformPortrait } from '../lib/posterUniform'
 import { DEFAULT_HEAD_CUTOUT_INTENSITY } from '../lib/posterUniformRanks.mjs'
 import HeadCutoutIntensity from './HeadCutoutIntensity'
 import { POSTER_TRACKS } from '../lib/posterTracks.mjs'
-import { loadGroupPosterArtwork, minimumGroupHeadYPercent, renderGroupPoster, type GroupPosterArtwork, type GroupPosterPasser } from '../lib/renderGroupPoster'
+import { groupHeadDragSourceSide, loadGroupPosterArtwork, minimumGroupHeadYPercent, renderGroupPoster, type GroupPosterArtwork, type GroupPosterPasser } from '../lib/renderGroupPoster'
 
 type Cutout = { image: HTMLImageElement; frame: PortraitFrame }
 type EditablePasser = GroupPosterPasser & {
@@ -80,7 +80,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
   const originalUrls = useRef(new Map<number, string>())
   const uniformUrls = useRef(new Map<number, string>())
   const photoRequests = useRef(new Map<number, symbol>())
-  const activeDrag = useRef<{ pointerId: number; passerId: number; x: number; y: number; photoWidth: number;
+  const activeDrag = useRef<{ pointerId: number; passerId: number; x: number; y: number; photoWidth: number; sourceSide: number;
     start: { xOffsetPercent: number; yOffsetPercent: number }; moved: boolean } | null>(null)
   const [draggingId, setDraggingId] = useState<number | null>(null)
 
@@ -295,7 +295,9 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
       // Only track and cutout shape require new uniform artwork; head adjustments render immediately.
       while (isCurrent()) {
         const { trackId, cutoutIntensity } = getPasser()
-        const { blob, bodyBlob, headBlob, frame } = await composeUniformPortrait(cutout.image, cutout.frame, trackId, cutoutIntensity)
+        const { blob, bodyBlob, headBlob, frame } = await composeUniformPortrait(cutout.image, {
+          ...cutout.frame, top: cutout.frame.hairTop ?? cutout.frame.top,
+        }, trackId, cutoutIntensity)
         if (!isCurrent()) return
         const [uniform, body, head] = await Promise.all([decodePhoto(blob), decodeCanvasPhoto(bodyBlob), decodeCanvasPhoto(headBlob)])
         const passer = getPasser()
@@ -355,6 +357,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
     const passer = editorRef.current.passers[index]
     if (!passer?.uniformBody || !passer.uniformHead || passer.useOriginal || photoRequests.current.has(passer.id)) return
     activeDrag.current = { pointerId: event.pointerId, passerId: passer.id, x: event.clientX, y: event.clientY,
+      sourceSide: groupHeadDragSourceSide(passer),
       photoWidth: rect.width * layoutGroupPoster(editorRef.current.passers.length).cards[index].photo.width / GROUP_POSTER_WIDTH,
       start: { xOffsetPercent: passer.xOffsetPercent ?? 0,
         yOffsetPercent: visibleHeadY(passer) }, moved: false }
@@ -366,7 +369,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
   function onPortraitPointerMove(event: ReactPointerEvent<HTMLCanvasElement>) {
     const drag = activeDrag.current
     if (!drag || event.pointerId !== drag.pointerId) return
-    const next = groupPosterDragHead(drag.start, event.clientX - drag.x, event.clientY - drag.y, drag.photoWidth)
+    const next = groupPosterDragHead(drag.start, event.clientX - drag.x, event.clientY - drag.y, drag.photoWidth, drag.sourceSide)
     const current = editorRef.current.passers.find(passer => passer.id === drag.passerId)
     if (current) next.yOffsetPercent = Math.max(next.yOffsetPercent,
       minimumGroupHeadYPercent(current.uniformChinY, current.headSizePercent, current.uniformChinX))

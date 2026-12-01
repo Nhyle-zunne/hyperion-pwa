@@ -49,10 +49,10 @@ export function groupPosterPhotoAtPoint(x, y, count) {
     x >= photo.x && x <= photo.x + photo.width && y >= photo.y && y <= photo.y + photo.height)
 }
 
-export function groupPosterDragHead(position, deltaX, deltaY, displayedPhotoWidth) {
+export function groupPosterDragHead(position, deltaX, deltaY, displayedPhotoWidth, sourceSide = 1400 * 0.68) {
   if (!Number.isFinite(displayedPhotoWidth) || displayedPhotoWidth <= 0) return position
-  // The group 2x2 crop uses 68% of the 1400px source; each slider percent moves 14 source pixels.
-  const toPercent = distance => distance / displayedPhotoWidth * (1400 * 0.68) / GROUP_HEAD_SOURCE_STEP
+  // Each slider percent moves 14 source pixels within the current square crop.
+  const toPercent = distance => distance / displayedPhotoWidth * sourceSide / GROUP_HEAD_SOURCE_STEP
   const limit = (value, max) => Math.max(-max, Math.min(max, Math.round(value * 2) / 2))
   return {
     xOffsetPercent: limit((position.xOffsetPercent ?? 0) + toPercent(deltaX), GROUP_HEAD_LIMITS.x),

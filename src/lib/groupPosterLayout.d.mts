@@ -19,5 +19,5 @@ export declare function groupPosterDragHead(
   position: { xOffsetPercent?: number; yOffsetPercent?: number },
   deltaX: number,
   deltaY: number,
-  displayedPhotoWidth: number,
+  displayedPhotoWidth: number, sourceSide?: number,
 ): { xOffsetPercent: number; yOffsetPercent: number }

@@ -109,11 +109,25 @@ export function findPortraitFrame({ width, height, data }) {
   const left = Math.min(...headRows.map(row => row.left))
   const right = Math.max(...headRows.map(row => row.right))
   const headWidth = right - left
+  // Width estimation skips narrow rows. Keep visible hair above those rows
+  // when positioning the uniform cutout, including fine strands near the crown.
+  const hairLeft = Math.max(0, Math.floor(left - headWidth * 0.25))
+  const hairRight = Math.min(width, Math.ceil(right + headWidth * 0.25))
+  let hairTop = top
+  for (let y = 0; y < top && hairTop === top; y++) {
+    for (let x = hairLeft; x < hairRight; x++) {
+      if (data[(y * width + x) * 4 + 3] >= 96) {
+        hairTop = y
+        break
+      }
+    }
+  }
   return {
     top,
     bottom,
     headCenter: (left + right) / 2,
     headWidth,
+    ...(hairTop < top ? { hairTop } : {}),
   }
 }
 
@@ -123,7 +137,7 @@ export function embeddedPortraitCrop({ width, height }, { left, top, right, bott
   if (faceWidth < 24 || faceHeight < 24 || (faceWidth > width * 0.23 && faceHeight > height * 0.20)) return null
 
   const x = Math.max(0, Math.floor(left - faceWidth * 0.56))
-  const y = Math.max(0, Math.floor(top - faceHeight * 0.24))
+  const y = Math.max(0, Math.floor(top - faceHeight * 0.50))
   return {
     x, y,
     width: Math.min(width, Math.ceil(right + faceWidth * 0.56)) - x,

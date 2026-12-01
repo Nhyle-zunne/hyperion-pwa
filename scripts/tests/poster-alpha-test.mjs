@@ -103,3 +103,22 @@ test('a small embedded face is framed tightly enough to exclude the surrounding 
     x: 0, y: 0, width: 145, height: 197,
   })
 })
+
+test('hair framing keeps a narrow crown above the first full-width head row', () => {
+  const width = 200, height = 200
+  const data = new Uint8ClampedArray(width * height * 4)
+  for (let y = 28; y < 166; y++) {
+    const [left, right] = y < 44 ? [98, 101] : y < 105 ? [75, 125] : [42, 158]
+    for (let x = left; x < right; x++) data[(y * width + x) * 4 + 3] = 255
+  }
+  data[(4 * width + 100) * 4 + 3] = 24
+  const frame = findPortraitFrame({ width, height, data })
+  assert.equal(frame.top, 44, 'The robust head-width estimate still ignores narrow rows')
+  assert.equal(frame.hairTop, 28, 'The narrow, opaque crown remains part of the cutout')
+})
+
+test('embedded portrait crop keeps space for hair above the forehead landmark', async () => {
+  const { embeddedPortraitCrop } = await import('../../src/lib/posterAlpha.mjs')
+  const crop = embeddedPortraitCrop({ width: 1086, height: 1448 }, { left: 135, top: 305, right: 260, bottom: 435 })
+  assert.ok(crop.y <= 245, 'The crop includes a high hairstyle above the detected forehead')
+})
