@@ -66,5 +66,7 @@
 .admin-poster__passer-thumbnail { display: block; max-width: 98px; max-height: 122px; object-fit: contain; margin: 12px 0 0; border: 1px solid var(--border); background: #fff; }
 .admin-poster__add-passer { width: 100%; min-height: 44px; border-radius: 0; }
 .admin-poster__group-canvas { display: block; width: 100%; max-width: 100%; aspect-ratio: 2 / 3; height: auto; border: 1px solid var(--border); background: #061c3a; box-sizing: border-box; }
+.admin-poster__group-canvas { cursor: grab; touch-action: none; user-select: none; }
+.admin-poster__group-canvas--dragging { cursor: grabbing; }
 @media (max-width: 950px) { .admin-poster__group-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; } .admin-poster__group-preview { order: -1; } }
 @media (max-width: 520px) { .admin-poster__mode-tabs { gap: 0; } .admin-poster__mode-tab { flex: 1; min-width: 0; } .admin-poster__passer-fields { grid-template-columns: minmax(0, 1fr); } .admin-poster__passer-actions { width: 100%; } .admin-poster__passer-actions button { flex: 1; } }

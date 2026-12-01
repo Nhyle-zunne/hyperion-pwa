@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { renderGroupPoster } from '../../src/lib/renderGroupPoster.ts'
-import { GROUP_POSTER_WIDTH, GROUP_POSTER_HEIGHT } from '../../src/lib/groupPosterLayout.mjs'
+import { minimumGroupHeadYPercent, renderGroupPoster } from '../../src/lib/renderGroupPoster.ts'
+import { GROUP_POSTER_WIDTH, GROUP_POSTER_HEIGHT, layoutGroupPoster } from '../../src/lib/groupPosterLayout.mjs'
 
 function stubCanvas() {
   const calls = { text: [], images: [] }
@@ -9,7 +9,7 @@ function stubCanvas() {
     font: '24px Arial',
     setTransform() {},
     fillRect() {}, strokeRect() {},
-    beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, stroke() {}, fill() {}, arc() {}, ellipse() {}, strokeText() {},
+    beginPath() {}, closePath() {}, moveTo() {}, lineTo() {}, rect() {}, stroke() {}, fill() {}, arc() {}, ellipse() {}, strokeText() {},
     quadraticCurveTo() {}, save() {}, restore() {}, clip() {},
     createLinearGradient() { return { addColorStop() {} } },
     measureText(text) { return { width: text.length * Number(this.font.match(/(\d+(?:\.\d+)?)px/)?.[1] || 24) * 0.5 } },
@@ -101,4 +101,62 @@ test('generated uniforms use a head-and-shoulders 2x2 crop without changing orig
     assert.equal(drawnWidth, drawnHeight)
   }
   assert.deepEqual(calls.images.find(call => call.image === original).args.slice(0, 4), [0, 0, 1400, 1400])
+})
+
+test('group portraits move only the head within the square while keeping hair visible', () => {
+  const body = { naturalWidth: 1400, naturalHeight: 1500 }
+  const head = { naturalWidth: 1400, naturalHeight: 1500 }
+  const poster = { background: {}, emblem: {} }
+  function draw(xOffsetPercent, yOffsetPercent) {
+    const { canvas, calls } = stubCanvas()
+    renderGroupPoster(canvas, poster, '2026-11', [{
+      name: 'Test passer', trackId: 'oic_nw', date: '2026-11-25', photo: body, uniform: body,
+      uniformBody: body, uniformHead: head, uniformChinY: 500,
+      headSizePercent: 87, xOffsetPercent, yOffsetPercent,
+    }])
+    return { body: calls.images.find(call => call.image === body), head: calls.images.find(call => call.image === head) }
+  }
+  const centered = draw(0, 0)
+  const moved = draw(2, -2)
+  const atUpperEdge = draw(0, -6)
+  assert.ok(centered.head && moved.head, 'The face must be a separate drawn layer')
+  assert.deepEqual(centered.body.args, moved.body.args, 'The shoulder boards and collar do not follow head dragging')
+  assert.deepEqual(centered.body.args, atUpperEdge.body.args, 'The tunic must remain fixed even when dragging beyond the safe top limit')
+  const photoRatio = centered.body.args[3] / 1500
+  assert.ok(photoRatio > 0)
+  assert.ok(Math.abs(moved.head.args[0] - centered.head.args[0] - 28 * photoRatio) < 0.01)
+  assert.ok(Math.abs(moved.head.args[1] - centered.head.args[1] + 28 * photoRatio) < 0.01)
+})
+
+test('group face positioning honors the detected chin anchor rather than assuming a centered jaw', () => {
+  const body = { naturalWidth: 1400, naturalHeight: 1500 }
+  const head = { naturalWidth: 1400, naturalHeight: 1500 }
+  const draw = chinX => {
+    const { canvas, calls } = stubCanvas()
+    renderGroupPoster(canvas, { background: {}, emblem: {} }, '2026-11', [{
+      name: 'Test passer', trackId: 'oic_nw', date: '2026-11-25', photo: body, uniform: body,
+      uniformBody: body, uniformHead: head, uniformChinX: chinX, uniformChinY: 500, headSizePercent: 87,
+    }])
+    return calls.images.find(call => call.image === head).args[0]
+  }
+  const ratio = layoutGroupPoster(1).cards[0].photo.width / 952
+  assert.ok(Math.abs(draw(740) - draw(700) - 40 * 0.13 * ratio) < 0.01)
+})
+
+test('large raised heads retain their hair instead of clipping at the top edge', () => {
+  const { canvas, calls } = stubCanvas()
+  const body = { naturalWidth: 1400, naturalHeight: 1500 }
+  const head = { naturalWidth: 1400, naturalHeight: 1500 }
+  renderGroupPoster(canvas, { background: {}, emblem: {} }, '2026-11', [{
+    name: 'Test passer', trackId: 'oic_nw', date: '2026-11-25', photo: body, uniform: body,
+    uniformBody: body, uniformHead: head, uniformChinY: 500,
+    headSizePercent: 140, xOffsetPercent: 0, yOffsetPercent: -6,
+  }])
+  const headDraw = calls.images.find(call => call.image === head)
+  assert.ok(headDraw, 'The face must be drawn on top of the tunic')
+  const imageScale = headDraw.args[2] / (head.naturalWidth * 1.4)
+  const hairY = headDraw.args[1] + 25 * 1.4 * imageScale
+  const firstPhotoTop = layoutGroupPoster(1).cards[0].photo.y
+  assert.ok(hairY >= firstPhotoTop + 7.9 * imageScale, 'The top of the head must retain a hair-safe inset')
+  assert.ok(minimumGroupHeadYPercent(500, 140) > -6, 'The Y slider should reflect the hair-safe minimum')
 })

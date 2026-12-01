@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { GROUP_POSTER_WIDTH, GROUP_POSTER_HEIGHT, layoutGroupPoster, formatGroupPosterMonth, formatGroupPasserDate, dateMatchesGroupPosterMonth } from '../../src/lib/groupPosterLayout.mjs'
+import * as layout from '../../src/lib/groupPosterLayout.mjs'
+const { GROUP_POSTER_WIDTH, GROUP_POSTER_HEIGHT, layoutGroupPoster, formatGroupPosterMonth, formatGroupPasserDate, dateMatchesGroupPosterMonth } = layout
 
 test('monthly poster uses the same reference proportions for every group size', () => {
   assert.equal(GROUP_POSTER_WIDTH, 2400)
@@ -50,6 +51,22 @@ test('group card photographs use the former congratulation strip, while leaving 
       assert.ok(card.photo.y + card.photo.height < card.y + card.height)
     }
   }
+})
+
+test('clicking a portrait selects the matching group passer, not its neighboring frame', () => {
+  assert.equal(typeof layout.groupPosterPhotoAtPoint, 'function')
+  const { cards } = layoutGroupPoster(10)
+  const photo = cards[5].photo
+  assert.equal(layout.groupPosterPhotoAtPoint(photo.x + photo.width / 2, photo.y + photo.height / 2, 10), 5)
+  assert.equal(layout.groupPosterPhotoAtPoint(cards[5].x - 1, cards[5].y, 10), -1)
+})
+
+test('cursor dragging moves the selected head in percent and safely limits its range', () => {
+  assert.equal(typeof layout.groupPosterDragHead, 'function')
+  const start = { xOffsetPercent: 0, yOffsetPercent: 0 }
+  assert.deepEqual(layout.groupPosterDragHead(start, 7.5, -4, 150), { xOffsetPercent: 3.5, yOffsetPercent: -2 })
+  assert.deepEqual(layout.groupPosterDragHead(start, 200, -200, 150), { xOffsetPercent: 8, yOffsetPercent: -6 })
+  assert.deepEqual(layout.groupPosterDragHead(start, -200, 200, 150), { xOffsetPercent: -8, yOffsetPercent: 6 })
 })
 
 test('larger groups add columns instead of extending the poster', () => {

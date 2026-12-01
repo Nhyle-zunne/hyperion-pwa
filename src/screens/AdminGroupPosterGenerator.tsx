@@ -1,14 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { loadGroupPosterDraft, saveGroupPosterDraft, type GroupPosterPhotoChange } from '../lib/groupPosterDraft'
 import { downloadPoster } from '../lib/renderPoster'
-import { dateMatchesGroupPosterMonth, GROUP_POSTER_HEIGHT, GROUP_POSTER_WIDTH } from '../lib/groupPosterLayout.mjs'
+import { dateMatchesGroupPosterMonth, groupPosterDragHead, groupPosterPhotoAtPoint, GROUP_HEAD_LIMITS, GROUP_POSTER_HEIGHT, GROUP_POSTER_WIDTH, layoutGroupPoster } from '../lib/groupPosterLayout.mjs'
 import type { PortraitFrame } from '../lib/posterAlpha.mjs'
 import { removePortraitBackground } from '../lib/posterPortrait'
 import { composeUniformPortrait } from '../lib/posterUniform'
 import { DEFAULT_HEAD_CUTOUT_INTENSITY } from '../lib/posterUniformRanks.mjs'
 import HeadCutoutIntensity from './HeadCutoutIntensity'
 import { POSTER_TRACKS } from '../lib/posterTracks.mjs'
-import { loadGroupPosterArtwork, renderGroupPoster, type GroupPosterArtwork, type GroupPosterPasser } from '../lib/renderGroupPoster'
+import { loadGroupPosterArtwork, minimumGroupHeadYPercent, renderGroupPoster, type GroupPosterArtwork, type GroupPosterPasser } from '../lib/renderGroupPoster'
 
 type Cutout = { image: HTMLImageElement; frame: PortraitFrame }
 type EditablePasser = GroupPosterPasser & {
@@ -16,8 +16,8 @@ type EditablePasser = GroupPosterPasser & {
   xOffsetPercent?: number; yOffsetPercent?: number
   original: HTMLImageElement | null; cutout: Cutout | null
   uniform: HTMLImageElement | null
-  renderedCutoutIntensity?: number; renderedHeadSizePercent?: number
-  renderedXOffsetPercent?: number; renderedYOffsetPercent?: number
+  uniformBody?: HTMLImageElement | null; uniformHead?: HTMLImageElement | null; uniformChinX?: number; uniformChinY?: number
+  renderedCutoutIntensity?: number
 }
 
 async function decodePhoto(blob: Blob) {
@@ -43,9 +43,17 @@ function emptyPasser(id: number): EditablePasser {
 
 function headAdjustmentsAreRendered(passer: EditablePasser) {
   return passer.cutoutIntensity === passer.renderedCutoutIntensity
-    && passer.headSizePercent === passer.renderedHeadSizePercent
-    && (passer.xOffsetPercent ?? 0) === passer.renderedXOffsetPercent
-    && (passer.yOffsetPercent ?? 0) === passer.renderedYOffsetPercent
+}
+
+function visibleHeadY(passer: EditablePasser) {
+  return Math.max(passer.yOffsetPercent ?? 0,
+    minimumGroupHeadYPercent(passer.uniformChinY, passer.headSizePercent, passer.uniformChinX))
+}
+
+async function decodeCanvasPhoto(blob: Blob) {
+  const image = await decodePhoto(blob)
+  URL.revokeObjectURL(image.src)
+  return image
 }
 
 export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string }) {
@@ -72,6 +80,9 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
   const originalUrls = useRef(new Map<number, string>())
   const uniformUrls = useRef(new Map<number, string>())
   const photoRequests = useRef(new Map<number, symbol>())
+  const activeDrag = useRef<{ pointerId: number; passerId: number; x: number; y: number; photoWidth: number;
+    start: { xOffsetPercent: number; yOffsetPercent: number }; moved: boolean } | null>(null)
+  const [draggingId, setDraggingId] = useState<number | null>(null)
 
   useEffect(() => {
     let active = true
@@ -256,7 +267,8 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
         originalUrls.current.set(id, original.src)
         discardUniform(id)
         updatePasser(id, {
-          original, photo: original, cutout: null, uniform: null, photoName: newFile.name, useOriginal: false, cutoutIntensity: DEFAULT_HEAD_CUTOUT_INTENSITY, headSizePercent: 100, xOffsetPercent: 0, yOffsetPercent: 0,
+          original, photo: original, cutout: null, uniform: null, uniformBody: null, uniformHead: null, uniformChinX: undefined, uniformChinY: undefined,
+          photoName: newFile.name, useOriginal: false, cutoutIntensity: DEFAULT_HEAD_CUTOUT_INTENSITY, headSizePercent: 100, xOffsetPercent: 0, yOffsetPercent: 0,
         }, { id, file: newFile })
         if (previous) URL.revokeObjectURL(previous)
         // Show and save the selected source before loading the model or fitting clothing.
@@ -280,24 +292,21 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
       }
       if (!cutout) return
 
-      // Keep the latest rank and head adjustments on the same segmented portrait.
+      // Only track and cutout shape require new uniform artwork; head adjustments render immediately.
       while (isCurrent()) {
-        const { trackId, cutoutIntensity, headSizePercent, xOffsetPercent, yOffsetPercent } = getPasser()
-        const { blob } = await composeUniformPortrait(cutout.image, cutout.frame, trackId, cutoutIntensity, headSizePercent,
-          xOffsetPercent ?? 0, yOffsetPercent ?? 0)
+        const { trackId, cutoutIntensity } = getPasser()
+        const { blob, bodyBlob, headBlob, frame } = await composeUniformPortrait(cutout.image, cutout.frame, trackId, cutoutIntensity)
         if (!isCurrent()) return
-        const uniform = await decodePhoto(blob)
+        const [uniform, body, head] = await Promise.all([decodePhoto(blob), decodeCanvasPhoto(bodyBlob), decodeCanvasPhoto(headBlob)])
         const passer = getPasser()
-        if (!isCurrent() || passer.trackId !== trackId || passer.cutoutIntensity !== cutoutIntensity
-          || passer.headSizePercent !== headSizePercent || passer.xOffsetPercent !== xOffsetPercent
-          || passer.yOffsetPercent !== yOffsetPercent) {
+        if (!isCurrent() || passer.trackId !== trackId || passer.cutoutIntensity !== cutoutIntensity) {
           URL.revokeObjectURL(uniform.src)
           continue
         }
         discardUniform(id)
         uniformUrls.current.set(id, uniform.src)
-        updatePasser(id, { uniform, renderedCutoutIntensity: cutoutIntensity, renderedHeadSizePercent: headSizePercent,
-          renderedXOffsetPercent: xOffsetPercent ?? 0, renderedYOffsetPercent: yOffsetPercent ?? 0,
+        updatePasser(id, { uniform, uniformBody: body, uniformHead: head, uniformChinX: frame.uniformChinX, uniformChinY: frame.uniformChinY,
+          renderedCutoutIntensity: cutoutIntensity,
           photo: passer.useOriginal ? passer.original : uniform }, undefined, false)
         report('Uniform and shoulder boards ready.')
         return
@@ -306,7 +315,7 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
       if (isCurrent()) {
         const passer = getPasser()
         if (passer.uniform && !headAdjustmentsAreRendered(passer)) {
-          report('Could not apply the head adjustment. Adjust it again or switch to the original photo before downloading.')
+          report('Could not apply the head cutout. Adjust its intensity again or use the original photo before downloading.')
         } else {
           report(passer.original
             ? 'Automatic uniform is unavailable. The selected portrait is still available.'
@@ -323,13 +332,56 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
 
   function changeTrack(passer: EditablePasser, trackId: string) {
     discardUniform(passer.id)
-    updatePasser(passer.id, { trackId, uniform: null, photo: passer.original })
+    updatePasser(passer.id, { trackId, uniform: null, uniformBody: null, uniformHead: null, uniformChinX: undefined, uniformChinY: undefined, photo: passer.original })
     if (passer.cutout && !photoRequests.current.has(passer.id)) void processPortrait(passer.id)
   }
 
   function changeHeadAdjustment(passer: EditablePasser, change: Pick<EditablePasser, 'cutoutIntensity' | 'headSizePercent' | 'xOffsetPercent' | 'yOffsetPercent'>) {
+    if (change.headSizePercent !== undefined) {
+      change.yOffsetPercent = Math.max(passer.yOffsetPercent ?? 0,
+        minimumGroupHeadYPercent(passer.uniformChinY, change.headSizePercent, passer.uniformChinX))
+    }
     updatePasser(passer.id, change)
-    if (!photoRequests.current.has(passer.id)) void processPortrait(passer.id)
+    if (change.cutoutIntensity !== undefined && !photoRequests.current.has(passer.id)) void processPortrait(passer.id)
+  }
+
+  function onPortraitPointerDown(event: ReactPointerEvent<HTMLCanvasElement>) {
+    if (event.button !== 0 || !artwork || activeDrag.current) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    if (!rect.width || !rect.height) return
+    const x = (event.clientX - rect.left) / rect.width * GROUP_POSTER_WIDTH
+    const y = (event.clientY - rect.top) / rect.height * GROUP_POSTER_HEIGHT
+    const index = groupPosterPhotoAtPoint(x, y, editorRef.current.passers.length)
+    const passer = editorRef.current.passers[index]
+    if (!passer?.uniformBody || !passer.uniformHead || passer.useOriginal || photoRequests.current.has(passer.id)) return
+    activeDrag.current = { pointerId: event.pointerId, passerId: passer.id, x: event.clientX, y: event.clientY,
+      photoWidth: rect.width * layoutGroupPoster(editorRef.current.passers.length).cards[index].photo.width / GROUP_POSTER_WIDTH,
+      start: { xOffsetPercent: passer.xOffsetPercent ?? 0,
+        yOffsetPercent: visibleHeadY(passer) }, moved: false }
+    setOpenPasserId(passer.id)
+    setDraggingId(passer.id)
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  function onPortraitPointerMove(event: ReactPointerEvent<HTMLCanvasElement>) {
+    const drag = activeDrag.current
+    if (!drag || event.pointerId !== drag.pointerId) return
+    const next = groupPosterDragHead(drag.start, event.clientX - drag.x, event.clientY - drag.y, drag.photoWidth)
+    const current = editorRef.current.passers.find(passer => passer.id === drag.passerId)
+    if (current) next.yOffsetPercent = Math.max(next.yOffsetPercent,
+      minimumGroupHeadYPercent(current.uniformChinY, current.headSizePercent, current.uniformChinX))
+    if (!current || current.xOffsetPercent === next.xOffsetPercent && current.yOffsetPercent === next.yOffsetPercent) return
+    drag.moved = true
+    updatePasser(drag.passerId, next, undefined, false)
+  }
+
+  function finishPortraitDrag(event: ReactPointerEvent<HTMLCanvasElement>) {
+    const drag = activeDrag.current
+    if (!drag || event.pointerId !== drag.pointerId) return
+    activeDrag.current = null
+    setDraggingId(null)
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+    if (drag.moved) updateDraft({ ...editorRef.current })
   }
 
   function handlePhoto(id: number, file: File) {
@@ -431,10 +483,10 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
               <input id={`group-passer-head-size-${passer.id}`} type="range" min="70" max="140" step="1" value={passer.headSizePercent ?? 100}
                 onChange={event => changeHeadAdjustment(passer, { headSizePercent: Number(event.target.value) })} />
               <label htmlFor={`group-passer-head-x-${passer.id}`}>Move head horizontally <output>{(passer.xOffsetPercent ?? 0) > 0 ? '+' : ''}{passer.xOffsetPercent ?? 0}%</output></label>
-              <input id={`group-passer-head-x-${passer.id}`} type="range" min="-2" max="2" step="1" value={passer.xOffsetPercent ?? 0}
+              <input id={`group-passer-head-x-${passer.id}`} type="range" min={-GROUP_HEAD_LIMITS.x} max={GROUP_HEAD_LIMITS.x} step="0.5" value={passer.xOffsetPercent ?? 0}
                 onChange={event => changeHeadAdjustment(passer, { xOffsetPercent: Number(event.target.value) })} />
-              <label htmlFor={`group-passer-head-y-${passer.id}`}>Move head vertically <output>{(passer.yOffsetPercent ?? 0) > 0 ? '+' : ''}{passer.yOffsetPercent ?? 0}%</output></label>
-              <input id={`group-passer-head-y-${passer.id}`} type="range" min="-2" max="1" step="1" value={passer.yOffsetPercent ?? 0}
+              <label htmlFor={`group-passer-head-y-${passer.id}`}>Move head vertically <output>{visibleHeadY(passer) > 0 ? '+' : ''}{visibleHeadY(passer)}%</output></label>
+              <input id={`group-passer-head-y-${passer.id}`} type="range" min={minimumGroupHeadYPercent(passer.uniformChinY, passer.headSizePercent, passer.uniformChinX)} max={GROUP_HEAD_LIMITS.y} step="0.5" value={visibleHeadY(passer)}
                 onChange={event => changeHeadAdjustment(passer, { yOffsetPercent: Number(event.target.value) })} />
               <button type="button" className="btn btn-outline" onClick={() => changeHeadAdjustment(passer,
                 { headSizePercent: 100, xOffsetPercent: 0, yOffsetPercent: 0 })}>RESET HEAD POSITION</button>
@@ -454,8 +506,12 @@ export default function AdminGroupPosterGenerator({ ownerId }: { ownerId: string
 
     <aside className="admin-poster__preview admin-poster__group-preview">
       <div className="admin-poster__preview-heading"><h2>GROUP POSTER PREVIEW</h2><span>2400 × 3600 PNG · 2:3</span></div>
+      <p id="group-poster-gesture-help" className="admin-poster__hint">Drag any uniformed passer’s head in the preview to reposition it. Use the sliders for precise adjustments.</p>
       <canvas ref={canvasRef} width={GROUP_POSTER_WIDTH} height={GROUP_POSTER_HEIGHT}
-        className="admin-poster__group-canvas" role="img" aria-label={`Monthly passer poster preview with ${passers.length} people`} />
+        className={`admin-poster__group-canvas${draggingId !== null ? ' admin-poster__group-canvas--dragging' : ''}`}
+        role="img" aria-label={`Monthly passer poster preview with ${passers.length} people`} aria-describedby="group-poster-gesture-help"
+        onPointerDown={onPortraitPointerDown} onPointerMove={onPortraitPointerMove}
+        onPointerUp={finishPortraitDrag} onPointerCancel={finishPortraitDrag} onLostPointerCapture={finishPortraitDrag} />
       {!artwork && !artworkError && <p className="admin-poster__hint" role="status">Loading group poster artwork…</p>}
       {(artworkError || renderError) && <p role="alert" className="admin-poster__error">{artworkError || renderError}</p>}
       {artworkError && <button className="btn btn-outline" type="button" onClick={() => {

@@ -5,7 +5,7 @@ export function applyPortraitAlpha(
   maskHeight: number,
 ): { width: number; height: number; data: Uint8ClampedArray }
 
-export type PortraitFrame = { top: number; bottom: number; headCenter: number; headWidth: number; sourceJaw?: { x: number; y: number }[]; uniformChinY?: number; shoulderBounds?: { left: number; right: number }; bodyBounds?: { left: number; right: number } }
+export type PortraitFrame = { top: number; bottom: number; headCenter: number; headWidth: number; sourceJaw?: { x: number; y: number }[]; uniformChinX?: number; uniformChinY?: number; shoulderBounds?: { left: number; right: number }; bodyBounds?: { left: number; right: number } }
 
 export function findPortraitFrame(image: { width: number; height: number; data: Uint8ClampedArray }): PortraitFrame | null
 

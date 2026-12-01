@@ -41,4 +41,12 @@ test('Group preview uses 2:3 scaling and keeps touch-friendly controls', () => {
   assert.match(styles, /\.admin-poster__group-canvas\s*\{[^}]*aspect-ratio:\s*2\s*\/\s*3/)
   assert.match(styles, /\.admin-poster__mode-tab[^{}]*\{[^}]*min-height:\s*44px/)
   assert.match(styles, /@media\s*\(max-width:\s*520px\)/)
+  assert.match(styles, /\.admin-poster__group-canvas\s*\{[^}]*touch-action:\s*none/)
+  for (const event of ['onPointerDown', 'onPointerMove', 'onPointerUp', 'onPointerCancel', 'onLostPointerCapture']) {
+    assert.match(group, new RegExp(`${event}=\\{`))
+  }
+  assert.match(group, /groupPosterPhotoAtPoint\(/)
+  assert.match(group, /groupPosterDragHead\(/)
+  assert.match(group, /setPointerCapture\(/)
+  assert.match(group, /onPointerMove=\{onPortraitPointerMove\}/)
 })
