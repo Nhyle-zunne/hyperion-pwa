@@ -40,6 +40,7 @@ test('one poster draws its artwork and all passers without stretching portraits'
   assert.equal(canvas.width, GROUP_POSTER_WIDTH)
   assert.equal(canvas.height, GROUP_POSTER_HEIGHT)
   assert.ok(calls.text.some(call => call.text === 'PROUD PASSERS'))
+  assert.ok(!calls.text.some(call => call.text === 'CONGRATULATIONS!'), 'Individual passer cards should not repeat the congratulatory heading')
   assert.ok(calls.text.some(call => call.text.includes('NOVEMBER 2026')))
   assert.equal(calls.text.filter(call => call.text === '★').length, 2)
   for (const direction of ['N', 'E', 'S', 'W']) assert.ok(calls.text.some(call => call.text === direction))
